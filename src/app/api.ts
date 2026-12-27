@@ -1,0 +1,217 @@
+import { Injectable } from '@angular/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+export type Rarity = 'NORMAL' | 'MAGIC' | 'RARE' | 'UNIQUE';
+
+export type ModKind =
+  | 'explicit'
+  | 'fractured'
+  | 'desecrated'
+  | 'crafted'
+  | 'implicit'
+  | 'skill'
+  | 'corruption'
+  | 'anointment'
+  | 'rune';
+
+/** One line of a mod. Lines that are searched as one can come from different mods. */
+export interface LineDetails {
+  kind: ModKind;
+  /** 1 is the best. Only prefixes and suffixes have tiers, and not those of jewels. */
+  tier: number | null;
+  /** What the numbers can roll, e.g. "20-30". */
+  roll: string | null;
+}
+
+export interface ItemMod {
+  lines: string[];
+  /** Same order as the lines. */
+  details: LineDetails[];
+  kind: ModKind;
+  /** Null when the trade site cannot search for this mod. */
+  tradeId: string | null;
+  value: number | null;
+  min: number | null;
+  max: number | null;
+  inverted: boolean;
+  /** Already part of the item's defences. */
+  inDefences: boolean;
+  /** Already part of the item's weapon stats. */
+  inWeaponStats: boolean;
+  selected: boolean;
+}
+
+export type Defence = 'armour' | 'evasion' | 'energyShield' | 'runicWard';
+
+export interface ItemDefence {
+  kind: Defence;
+  value: number;
+  min: number;
+}
+
+export type WeaponStatKind =
+  'totalDps' | 'physicalDps' | 'elementalDps' | 'attacksPerSecond' | 'critChance';
+
+export interface WeaponStat {
+  kind: WeaponStatKind;
+  value: number;
+  min: number;
+  selected: boolean;
+}
+
+export interface PseudoTotal {
+  tradeId: string;
+  text: string;
+  value: number;
+  min: number;
+  /** Positions of the item's mods that it adds up. */
+  mods: number[];
+}
+
+/** A rune, soul core or similar in a socket. */
+export interface Socketable {
+  name: string;
+  icon: string | null;
+}
+
+export interface Item {
+  slot: string;
+  rarity: Rarity;
+  name: string;
+  base: string | null;
+  category: string | null;
+  tradeCategory: string | null;
+  icon: string | null;
+  /** Inventory cells, width and height. */
+  size: [number, number] | null;
+  itemLevel: number | null;
+  quality: number | null;
+  sockets: number;
+  /** One entry per socket, null for empty ones. */
+  runes: (Socketable | null)[];
+  corrupted: boolean;
+  twiceCorrupted: boolean;
+  fractured: boolean;
+  desecrated: boolean;
+  /** Set for magic and rare armour only. */
+  defences: ItemDefence[];
+  /** Set for weapons that can attack. */
+  weaponStats: WeaponStat[];
+  /** Set for magic and rare items only. */
+  pseudo: PseudoTotal[];
+  mirrored: boolean;
+  sanctified: boolean;
+  mods: ItemMod[];
+}
+
+/** A support gem that is rare enough to matter for the cost of a build. */
+export interface LineageGem {
+  id: string;
+  name: string;
+  icon: string;
+  /** How often it is used in all skill sets together. */
+  count: number;
+}
+
+export interface Build {
+  className: string;
+  ascendancy: string | null;
+  level: number;
+  items: Item[];
+  unequipped: number;
+  lineageGems: LineageGem[];
+}
+
+/** One of the trade site's request limits. */
+export interface LimitUsage {
+  max: number;
+  periodSecs: number;
+  /** For every counted request, the milliseconds until it no longer counts. */
+  expiresIn: number[];
+}
+
+export interface Usage {
+  searches: LimitUsage[];
+  fetches: LimitUsage[];
+}
+
+export interface Search {
+  league: string;
+  name: string | null;
+  base: string | null;
+  category: string | null;
+  rarity: string | null;
+  corrupted: boolean | null;
+  fractured: boolean | null;
+  desecrated: boolean | null;
+  socketsMin: number | null;
+  socketsMax: number | null;
+  qualityMin: number | null;
+  defences: { kind: Defence; min: number | null; max: number | null }[];
+  weaponStats: { kind: WeaponStatKind; min: number | null; max: number | null }[];
+  mods: { tradeId: string; min: number | null; max: number | null; inverted: boolean }[];
+}
+
+export interface Price {
+  /** Null means there is no price, never zero. */
+  medianDivine: number | null;
+  /** `posted` is an ISO date. */
+  listings: { amount: number; currency: string; divine: number; posted: string | null }[];
+  skipped: { amount: number | null; currency: string | null }[];
+  total: number;
+  fetchedAt: number;
+}
+
+export interface League {
+  name: string;
+  exaltedPerDivine: number | null;
+  chaosPerDivine: number | null;
+  /** Prices of the lineage gems traded in the last hour in Divine Orbs, by gem ID. */
+  gems: Record<string, number>;
+}
+
+export interface Rates {
+  fetchedAt: number | null;
+  leagues: League[];
+  warning: string | null;
+}
+
+export interface Settings {
+  league: string | null;
+  lastCode: string | null;
+  /** Width of the equipment side in percent. */
+  splitPercent: number;
+  ratesMaxAgeMinutes: number;
+  pricesMaxAgeMinutes: number;
+}
+
+export interface AppError {
+  kind: 'input' | 'rateLimited' | 'blocked' | 'rejected' | 'network' | 'cancelled' | 'storage';
+  message: string;
+  retryAfterSecs?: number;
+}
+
+/** Commands reject with an AppError; anything else is a bug and still needs a readable message. */
+export function toAppError(e: unknown): AppError {
+  if (typeof e === 'object' && e !== null && 'kind' in e && 'message' in e) return e as AppError;
+  return { kind: 'network', message: String(e) };
+}
+
+/** The Rust side of the app. */
+@Injectable({ providedIn: 'root' })
+export class Api {
+  getSettings = () => invoke<Settings>('get_settings');
+  saveSettings = (settings: Settings) => invoke<void>('save_settings', { settings });
+  importBuild = (code: string) => invoke<Build>('import_build', { code });
+  getRates = () => invoke<Rates>('get_rates');
+  priceItem = (search: Search, refresh: boolean) =>
+    invoke<Price>('price_item', { search, refresh });
+  cancelPricing = () => invoke<void>('cancel_pricing');
+  openInBrowser = (search: Search) => invoke<void>('open_in_browser', { search });
+  onTradeWait = (handler: (seconds: number) => void) =>
+    listen<number>('trade-wait', (event) => handler(event.payload));
+  onTradeUsage = (handler: (usage: Usage) => void) =>
+    listen<Usage>('trade-usage', (event) => handler(event.payload));
+  iconUrl = (icon: string) => convertFileSrc(icon, 'icon');
+}

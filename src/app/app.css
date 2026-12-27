@@ -1,0 +1,87 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+h1 {
+  font-size: 20px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.notice {
+  padding: 8px 20px;
+  background: color-mix(in srgb, var(--danger) 18%, var(--bg));
+}
+
+main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.scroll {
+  overflow-y: auto;
+}
+
+main > div {
+  /* The width comes from the separator. */
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 20px;
+}
+
+/* Not on the scrolling element itself, whose container width includes the scrollbar. */
+.equipment {
+  container-type: inline-size;
+}
+
+aside {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+
+.import {
+  width: min(620px, 100% - 40px);
+  margin: auto;
+  display: grid;
+  gap: 12px;
+}
+
+.import h1 {
+  font-size: 28px;
+}
+
+.import textarea {
+  width: 100%;
+  padding: 10px;
+  resize: vertical;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+}
+
+.import button {
+  justify-self: start;
+}
+
+.legal {
+  margin-top: 24px;
+  font-size: 12px;
+}

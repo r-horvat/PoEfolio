@@ -1,0 +1,55 @@
+@if (store.build(); as build) {
+  <header>
+    <div>
+      <h1>Level {{ build.level }} {{ build.ascendancy ?? build.className }}</h1>
+      @if (build.unequipped) {
+        <p class="muted">
+          {{ build.unequipped }} {{ build.unequipped === 1 ? 'item' : 'items' }} in the code not
+          equipped, so not shown
+        </p>
+      }
+    </div>
+    <div class="header-actions">
+      <label>
+        League
+        <select [disabled]="!store.rates()" (change)="store.setLeague($any($event.target).value)">
+          @for (name of leagueNames(); track name) {
+            <option [value]="name" [selected]="name === store.league()">{{ name }}</option>
+          }
+        </select>
+      </label>
+      <button type="button" (click)="store.closeBuild()">Load another build</button>
+    </div>
+  </header>
+  @if (store.notice(); as notice) {
+    <p class="notice" role="alert">{{ notice }}</p>
+  }
+  <main>
+    <div class="scroll" [style.flex-basis.%]="store.selected() ? store.split() : 100">
+      <div class="equipment"><app-equipment /></div>
+    </div>
+    @if (store.selected(); as entry) {
+      <app-divider [value]="store.split()" (moved)="store.setSplit($event)" />
+      <aside class="scroll">
+        <app-item-panel [entry]="entry" [index]="store.selectedIndex()!" />
+      </aside>
+    }
+  </main>
+  <app-summary />
+} @else if (store.ready()) {
+  <form class="import" (submit)="import($event, code.value)">
+    <h1>PoEfolio</h1>
+    <label for="code">Paste a Path of Building 2 code</label>
+    <textarea #code id="code" rows="8" spellcheck="false" autocomplete="off"></textarea>
+    @if (importError() ?? store.notice(); as message) {
+      <p class="error" role="alert">{{ message }}</p>
+    }
+    <button type="submit" class="primary" [disabled]="importing()">Load build</button>
+    <p class="muted">
+      In Path of Building 2, open Import/Export Build, choose Generate, then Copy.
+    </p>
+    <p class="muted legal">
+      This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+    </p>
+  </form>
+}

@@ -1,0 +1,117 @@
+:root {
+  color-scheme: dark;
+  --bg: #10171d;
+  --surface: #18222b;
+  --surface-2: #22303b;
+  --line: #33444f;
+  --text: #e4e9ec;
+  --muted: #93a3ad;
+  --accent: #d8a94a;
+  --danger: #e27a6d;
+  --tier: #f2cb45;
+  --rarity-normal: #c8c8c8;
+  --rarity-magic: #8c8cf5;
+  --rarity-rare: #e8e070;
+  --rarity-unique: #d9793c;
+  --rarity-gem: #3fb8b0;
+  font:
+    14px/1.45 'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+button {
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1b1405;
+  font-weight: 600;
+}
+
+input,
+select {
+  padding: 4px 6px;
+}
+
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--danger);
+}
+
+.rarity-normal {
+  --rarity: var(--rarity-normal);
+}
+.rarity-magic {
+  --rarity: var(--rarity-magic);
+}
+.rarity-rare {
+  --rarity: var(--rarity-rare);
+}
+.rarity-unique {
+  --rarity: var(--rarity-unique);
+}
+.rarity-gem {
+  --rarity: var(--rarity-gem);
+}

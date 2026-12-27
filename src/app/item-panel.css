@@ -1,0 +1,196 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+h2 {
+  font-size: 18px;
+  line-height: 1.25;
+  color: var(--rarity);
+}
+
+summary {
+  padding: 4px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.active {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--accent);
+}
+
+.close {
+  align-self: start;
+  border: 0;
+  background: none;
+  padding: 2px 6px;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.mod {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 58px 58px;
+  gap: 8px;
+  align-items: start;
+  padding: 5px 0;
+  border-top: 1px solid var(--surface-2);
+}
+
+.pair {
+  display: grid;
+  /* Two halves, or one below the other when a half gets too narrow. */
+  grid-template-columns: repeat(auto-fill, minmax(max(150px, 50% - 6px), 1fr));
+  gap: 6px 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--surface-2);
+}
+
+.compact {
+  display: flex;
+  gap: 5px;
+  align-items: start;
+}
+
+.compact label {
+  flex: 1;
+  min-width: 0;
+}
+
+.compact input[type='number'] {
+  width: 40px;
+  padding: 2px 4px;
+}
+
+/* The arrows would hide half of such a small box. */
+.compact input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.compact small {
+  display: block;
+}
+
+.compact input[type='checkbox'] {
+  flex: none;
+  margin-right: 3px;
+}
+
+.compact input[type='checkbox'],
+.mod input[type='checkbox'] {
+  margin-top: 3px;
+}
+
+.mod input[type='number'] {
+  width: 100%;
+  padding: 2px 4px;
+}
+
+.text {
+  display: block;
+}
+
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 1px 0 3px;
+  font-size: 12px;
+}
+
+.badge {
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  line-height: 16px;
+  background: var(--line);
+}
+
+.desecrated {
+  background: #6fae7a;
+  color: #10171d;
+}
+
+.corrupted {
+  background: #8c1d1d;
+  color: #ffe3df;
+}
+
+.fractured {
+  background: #ece0bd;
+  color: #10171d;
+}
+
+.tier-1 {
+  background: var(--tier);
+  color: #10171d;
+}
+
+.tier-2 {
+  border-color: var(--tier);
+  background: none;
+  color: var(--tier);
+}
+
+.unsearchable .text {
+  color: var(--muted);
+}
+
+footer {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -16px -16px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.price {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+td {
+  padding: 1px 0;
+}
+
+td:last-child {
+  text-align: right;
+  color: var(--muted);
+}
