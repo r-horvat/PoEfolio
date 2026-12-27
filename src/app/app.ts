@@ -1,5 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { toAppError } from './api';
+import { Api, UpdateProgress, toAppError } from './api';
 import { BuildStore } from './build-store';
 import { Divider } from './divider';
 import { Equipment } from './equipment';
@@ -13,7 +13,10 @@ import { Summary } from './summary';
   styleUrl: './app.css',
 })
 export class App {
+  private readonly api = inject(Api);
   protected readonly store = inject(BuildStore);
+  protected readonly checkingForUpdate = signal(true);
+  protected readonly update = signal<UpdateProgress | null>(null);
   protected readonly importing = signal(false);
   protected readonly importError = signal<string | null>(null);
 
@@ -25,7 +28,19 @@ export class App {
   });
 
   constructor() {
-    void this.store.init();
+    void this.start();
+  }
+
+  /** The newest version comes first. Without a connection to it, the installed one has to do. */
+  private async start(): Promise<void> {
+    try {
+      await this.api.onUpdateProgress((progress) => this.update.set(progress));
+      await this.api.installUpdate();
+    } catch (e) {
+      console.warn('The update failed', e);
+    }
+    this.checkingForUpdate.set(false);
+    await this.store.init();
   }
 
   protected async import(event: Event, code: string): Promise<void> {

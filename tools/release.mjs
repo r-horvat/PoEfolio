@@ -1,4 +1,5 @@
-// Builds a new version of the app with the latest game data. Commits nothing, so the result can be reviewed.
+// Prepares a new version of the app with the latest game data. Commits nothing, so the result can be reviewed.
+// GitHub builds and publishes it once its tag is pushed (.github/workflows/release.yml).
 //
 //   npm run release              next patch version, e.g. 0.1.0 to 0.1.1
 //   npm run release -- minor     or: major, or an exact version such as 1.2.3
@@ -35,7 +36,10 @@ const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const cargo = readFileSync(CARGO_TOML, 'utf8');
 writeFileSync(CARGO_TOML, cargo.replace(/^version = ".*"/m, `version = "${version}"`));
 
-run('npm run tauri build');
+run('cargo update --workspace --offline', join(ROOT, 'src-tauri'));
 console.log(`
-Version ${version} is ready: src-tauri/target/release/bundle/nsis
-Review and commit the changed data and version files.`);
+Version ${version} is ready. Next:
+  1. Review, commit and push the changed files.
+  2. git tag v${version}
+  3. git push origin v${version}
+  4. Try the installer in the draft release on GitHub, then publish it.`);

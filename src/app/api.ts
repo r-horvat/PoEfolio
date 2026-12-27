@@ -136,6 +136,12 @@ export interface Usage {
   fetches: LimitUsage[];
 }
 
+export interface UpdateProgress {
+  version: string;
+  /** Unknown when the server does not say how large the download is. */
+  percent: number | null;
+}
+
 export interface Search {
   league: string;
   name: string | null;
@@ -201,6 +207,10 @@ export function toAppError(e: unknown): AppError {
 /** The Rust side of the app. */
 @Injectable({ providedIn: 'root' })
 export class Api {
+  /** Restarts the app if there is a newer version. */
+  installUpdate = () => invoke<void>('install_update');
+  onUpdateProgress = (handler: (progress: UpdateProgress) => void) =>
+    listen<UpdateProgress>('update-progress', (event) => handler(event.payload));
   getSettings = () => invoke<Settings>('get_settings');
   saveSettings = (settings: Settings) => invoke<void>('save_settings', { settings });
   importBuild = (code: string) => invoke<Build>('import_build', { code });

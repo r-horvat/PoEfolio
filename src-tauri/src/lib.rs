@@ -9,6 +9,7 @@ mod pricing;
 mod rates;
 mod tiers;
 mod trade;
+mod update;
 mod weapon;
 
 use std::time::Duration;
@@ -30,6 +31,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("icon", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -55,6 +57,7 @@ pub fn run() {
             commands::price_item,
             commands::cancel_pricing,
             commands::open_in_browser,
+            update::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("the app window could not be created");

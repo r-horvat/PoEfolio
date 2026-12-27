@@ -1,6 +1,6 @@
 [package]
 name = "poefolio"
-version = "0.1.0"
+version = "1.0.0"
 description = "Path of Exile 2 build price evaluator"
 edition = "2024"
 rust-version = "1.92"
@@ -28,3 +28,4 @@ sha2 = "0.11"
 urlencoding = "2"
 rusqlite = { version = "0.44", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "charset", "gzip", "json", "system-proxy"] }
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }

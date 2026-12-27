@@ -1,0 +1,62 @@
+# Builds the installer for a version tag and puts it into a draft release. Installed apps see the new version once the
+# draft is published.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      # Different versions would make installed apps update again on every start.
+      - name: Check that the tag is the version of the app
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$version" = "$(node -p "require('./package.json').version")"
+          grep -q "^version = \"$version\"" src-tauri/Cargo.toml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: cargo test --locked
+        working-directory: src-tauri
+
+      - name: Build and sign the installer
+        run: npm run tauri -- build --config src-tauri/tauri.release.conf.json -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Create the draft release
+        run: |
+          installer="PoEfolio_${VERSION}_x64-setup.exe"
+          cd src-tauri/target/release/bundle/nsis
+          # Installed apps read this file to find the newest version.
+          node -e '
+            const [version, url, signatureFile] = process.argv.slice(1);
+            const signature = fs.readFileSync(signatureFile, "utf8").trim();
+            console.log(JSON.stringify({ version, platforms: { "windows-x86_64": { signature, url } } }));
+          ' "$VERSION" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$installer" \
+            "$installer.sig" > latest.json
+          gh release create "$GITHUB_REF_NAME" "$installer" latest.json --draft --verify-tag \
+            --title "PoEfolio $VERSION" --generate-notes \
+            --notes "Download **$installer** and run it. The installer is not signed by a certificate authority, so Windows may show a warning first: choose \"More info\", then \"Run anyway\"."
+        env:
+          GH_TOKEN: ${{ github.token }}

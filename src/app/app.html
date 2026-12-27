@@ -1,4 +1,17 @@
-@if (store.build(); as build) {
+@if (checkingForUpdate()) {
+  <div class="update" role="status">
+    <h1>PoEfolio</h1>
+    @if (update(); as u) {
+      <label for="update">Updating to version {{ u.version }}</label>
+      <progress id="update" max="100" [attr.value]="u.percent"></progress>
+      <p class="muted">
+        {{ u.percent === 100 ? 'Installing. The app restarts by itself.' : (u.percent ?? 0) + '%' }}
+      </p>
+    } @else {
+      <p class="muted">Checking for updates</p>
+    }
+  </div>
+} @else if (store.build(); as build) {
   <header>
     <div>
       <h1>Level {{ build.level }} {{ build.ascendancy ?? build.className }}</h1>
