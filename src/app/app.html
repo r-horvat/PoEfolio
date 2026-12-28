@@ -23,14 +23,25 @@
       }
     </div>
     <div class="header-actions">
-      <label>
-        League
-        <select [disabled]="!store.rates()" (change)="store.setLeague($any($event.target).value)">
-          @for (name of leagueNames(); track name) {
-            <option [value]="name" [selected]="name === store.league()">{{ name }}</option>
-          }
-        </select>
-      </label>
+      <select
+        aria-label="League"
+        [disabled]="!store.rates()"
+        (change)="store.setLeague($any($event.target).value)"
+      >
+        @for (name of leagueNames(); track name) {
+          <option [value]="name" [selected]="name === store.league()">{{ name }}</option>
+        }
+      </select>
+      <select
+        aria-label="Price of an item"
+        (change)="store.setPriceBasis($any($event.target).value)"
+      >
+        @for (basis of PRICE_BASES; track basis.value) {
+          <option [value]="basis.value" [selected]="basis.value === store.priceBasis()">
+            {{ basis.label }}
+          </option>
+        }
+      </select>
       <button type="button" (click)="store.closeBuild()">Load another build</button>
     </div>
   </header>
@@ -49,6 +60,7 @@
     }
   </main>
   <app-summary />
+  <app-tooltip />
 } @else if (store.ready()) {
   <form class="import" (submit)="import($event, code.value)">
     <h1>PoEfolio</h1>

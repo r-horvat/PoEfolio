@@ -8,9 +8,10 @@ use sha2::{Digest, Sha256};
 use tauri::http::{Response, StatusCode, header};
 
 /// The only places icons may come from, so the scheme cannot be used to reach other addresses.
-const SOURCES: [&str; 2] = [
+const SOURCES: [&str; 3] = [
     "https://web.poecdn.com/gen/image/",
     "https://repoe-fork.github.io/poe2/Art/2DItems/",
+    "https://repoe-fork.github.io/poe2/Art/2DArt/SkillIcons/",
 ];
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";

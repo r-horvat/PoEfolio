@@ -8,6 +8,7 @@ import {
   Price,
   Rates,
   Search,
+  PriceBasis,
   Settings,
   Usage,
   toAppError,
@@ -65,6 +66,7 @@ const DEFAULT_SETTINGS: Settings = {
   league: null,
   lastCode: null,
   splitPercent: 60,
+  priceBasis: 'minimum',
   ratesMaxAgeMinutes: 60,
   pricesMaxAgeMinutes: 30,
 };
@@ -95,6 +97,7 @@ export class BuildStore {
   readonly ready = signal(false);
   /** Width of the equipment side in percent, while an item is open. */
   readonly split = signal(DEFAULT_SETTINGS.splitPercent);
+  readonly priceBasis = signal(DEFAULT_SETTINGS.priceBasis);
 
   readonly selected = computed(() => {
     const index = this.selectedIndex();
@@ -120,7 +123,11 @@ export class BuildStore {
 
   readonly summary = computed(() => {
     const included = [
-      ...this.entries().map((e) => ({ on: e.included, count: 1, price: priceOf(e) })),
+      ...this.entries().map((e) => ({
+        on: e.included,
+        count: 1,
+        price: priceOf(e, this.priceBasis()),
+      })),
       ...this.gems().map((g, i) => ({
         on: g.included,
         count: g.gem.count,
@@ -150,6 +157,7 @@ export class BuildStore {
       this.settings = await this.api.getSettings();
       this.league.set(this.settings.league);
       this.split.set(this.settings.splitPercent);
+      this.priceBasis.set(this.settings.priceBasis);
       if (this.settings.lastCode) this.show(await this.api.importBuild(this.settings.lastCode));
     } catch (e) {
       this.notice.set(toAppError(e).message);
@@ -191,6 +199,12 @@ export class BuildStore {
     this.league.set(league);
     this.entries.update((all) => all.map((e) => ({ ...e, price: { status: 'none' } })));
     this.save({ league });
+  }
+
+  /** Every price keeps its listings, so this needs no new search. */
+  setPriceBasis(basis: PriceBasis): void {
+    this.priceBasis.set(basis);
+    this.save({ priceBasis: basis });
   }
 
   setSplit({ value, done }: { value: number; done: boolean }): void {
@@ -405,8 +419,22 @@ export class BuildStore {
   }
 }
 
-export function priceOf(entry: Entry): number | null {
-  return entry.price.status === 'done' ? entry.price.price.medianDivine : null;
+/** In Divine Orbs. Null as long as there is no price. */
+export function priceOf({ price }: Entry, basis: PriceBasis): number | null {
+  if (price.status !== 'done') return null;
+  return basis === 'median' ? price.price.medianDivine : (price.price.listings[0]?.divine ?? null);
+}
+
+/** How many mirrors the item is listed for. Null when the listings behind its price ask for anything else. */
+export function mirrorsOf({ price }: Entry, basis: PriceBasis): number | null {
+  if (price.status !== 'done') return null;
+  const { listings } = price.price;
+  const middle = (listings.length - 1) / 2;
+  // The median of an even number lies between two listings.
+  const [low, high] = basis === 'median' ? [Math.floor(middle), Math.ceil(middle)] : [0, 0];
+  const [a, b] = [listings[low], listings[high]];
+  const same = a?.currency === 'mirror' && b?.currency === 'mirror' && a.amount === b.amount;
+  return same ? a.amount : null;
 }
 
 /** Normal and magic flasks and charms cost next to nothing. */

@@ -2,6 +2,11 @@ import { Component, computed, inject, input, signal } from '@angular/core';
 import { Api } from './api';
 
 const CURRENCIES = {
+  mirror: {
+    name: 'Mirror of Kalandra',
+    short: 'mirror',
+    icon: 'https://repoe-fork.github.io/poe2/Art/2DItems/Currency/CurrencyDuplicate.png',
+  },
   divine: {
     name: 'Divine Orb',
     short: 'div',

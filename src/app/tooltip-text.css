@@ -1,0 +1,52 @@
+/* Shared by the tooltips of items and gems. */
+header {
+  padding: 7px 28px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--rarity);
+  background: color-mix(in srgb, var(--rarity) 12.5%, var(--back));
+  border-bottom: 1px solid var(--strong);
+}
+
+p {
+  padding: 0 12px;
+}
+
+b {
+  font-weight: 400;
+  color: var(--value);
+}
+
+hr {
+  width: 300px;
+  height: 2px;
+  margin: 7px auto;
+  border: 0;
+  background: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in srgb, var(--rarity) 50%, var(--back)),
+    transparent
+  );
+}
+
+.flavour {
+  font-style: italic;
+  white-space: pre-line;
+  color: var(--rarity);
+}
+
+.item {
+  display: block;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+/* What the tile already shows makes room for the mods. */
+@media (max-height: 760px) {
+  hr:has(+ .item),
+  .item {
+    display: none;
+  }
+}

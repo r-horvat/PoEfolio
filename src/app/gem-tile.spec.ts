@@ -12,6 +12,7 @@ describe('GemTile', () => {
       ]),
       gemPrices: signal([price]),
       rates: signal(rates),
+      leagueRates: signal(null),
       setGemIncluded: vi.fn(),
     };
     TestBed.configureTestingModule({

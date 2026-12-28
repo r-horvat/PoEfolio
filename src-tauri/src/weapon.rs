@@ -97,6 +97,73 @@ impl LocalMods {
     }
 }
 
+impl LocalMods {
+    fn apply_to(&self, base: &Weapon, quality: u32) -> Totals {
+        // The game rounds the time of one attack down to milliseconds.
+        let attack_time = (base.attack_time / (1.0 + self.increased_speed / 100.0) + 1e-9).floor();
+        let quality = if self.no_quality { 0.0 } else { f64::from(quality) };
+        let physical_factor = if self.no_physical {
+            0.0
+        } else {
+            (1.0 + self.increased_damage / 100.0) * (1.0 + quality / 100.0)
+        };
+        let hit =
+            |base: [f64; 2], added: [f64; 2], factor: f64| [0, 1].map(|i| round((base[i] + added[i]) * factor, 0));
+        Totals {
+            damage: Damage {
+                physical: hit(base.damage.physical, self.damage.physical, physical_factor),
+                fire: hit(base.damage.fire, self.damage.fire, 1.0),
+                cold: hit(base.damage.cold, self.damage.cold, 1.0),
+                lightning: hit(base.damage.lightning, self.damage.lightning, 1.0),
+                chaos: hit(base.damage.chaos, self.damage.chaos, 1.0),
+            },
+            speed: round(1000.0 / attack_time, 2),
+            crit: round((base.crit_chance + self.crit) * (1.0 + self.increased_crit / 100.0), 2),
+        }
+    }
+}
+
+/// The weapon with its mods and quality.
+pub struct Totals {
+    pub damage: Damage,
+    /// Attacks per second.
+    pub speed: f64,
+    pub crit: f64,
+}
+
+impl Totals {
+    pub fn new<'a>(base: &Weapon, quality: u32, lines: impl Iterator<Item = &'a str>) -> Self {
+        let mut local = LocalMods::default();
+        for line in lines {
+            local.add(line);
+        }
+        local.apply_to(base, quality)
+    }
+
+    fn per_second(&self, [low, high]: [f64; 2]) -> f64 {
+        (low + high) / 2.0 * self.speed
+    }
+
+    pub fn physical_dps(&self) -> f64 {
+        self.per_second(self.damage.physical)
+    }
+
+    pub fn elemental_dps(&self) -> f64 {
+        [self.damage.fire, self.damage.cold, self.damage.lightning]
+            .map(|hit| self.per_second(hit))
+            .iter()
+            .sum()
+    }
+
+    pub fn chaos_dps(&self) -> f64 {
+        self.per_second(self.damage.chaos)
+    }
+
+    pub fn dps(&self) -> f64 {
+        self.physical_dps() + self.elemental_dps() + self.chaos_dps()
+    }
+}
+
 /// `search` is false for uniques. They are found by name, so nothing starts checked, and their mods stay as they are.
 /// Otherwise the mods behind the stats start unchecked.
 pub fn stats(base: &Weapon, quality: u32, search: bool, mods: &mut [ItemMod]) -> Vec<WeaponStat> {
@@ -114,29 +181,9 @@ pub fn stats(base: &Weapon, quality: u32, search: bool, mods: &mut [ItemMod]) ->
         }
     }
 
-    // The game rounds the time of one attack down to milliseconds.
-    let attack_time = (base.attack_time / (1.0 + local.increased_speed / 100.0) + 1e-9).floor();
-    let speed = round(1000.0 / attack_time, 2);
-    let crit = round(
-        (base.crit_chance + local.crit) * (1.0 + local.increased_crit / 100.0),
-        2,
-    );
-
-    let quality = if local.no_quality { 0.0 } else { f64::from(quality) };
-    let physical_factor = if local.no_physical {
-        0.0
-    } else {
-        (1.0 + local.increased_damage / 100.0) * (1.0 + quality / 100.0)
-    };
-    let dps = |base: [f64; 2], added: [f64; 2], factor: f64| {
-        let [low, high] = [0, 1].map(|i| round((base[i] + added[i]) * factor, 0));
-        (low + high) / 2.0 * speed
-    };
-    let physical = dps(base.damage.physical, local.damage.physical, physical_factor);
-    let elemental = dps(base.damage.fire, local.damage.fire, 1.0)
-        + dps(base.damage.cold, local.damage.cold, 1.0)
-        + dps(base.damage.lightning, local.damage.lightning, 1.0);
-    let total = physical + elemental + dps(base.damage.chaos, local.damage.chaos, 1.0);
+    let weapon = local.apply_to(base, quality);
+    let Totals { speed, crit, .. } = weapon;
+    let (physical, elemental, total) = (weapon.physical_dps(), weapon.elemental_dps(), weapon.dps());
 
     [
         (WeaponStatKind::TotalDps, total, 0, true),

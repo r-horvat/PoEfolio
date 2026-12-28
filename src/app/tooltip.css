@@ -1,0 +1,44 @@
+/* All colours are sampled from the owner's screenshots, except for fire, cold and normal items. */
+.tooltip {
+  --back: #0e1217;
+  --label: #7b8793;
+  --value: #f5f7fa;
+  --mod: #8a8aff;
+  --light-mod: #b3b3ff;
+  --strong: color-mix(in srgb, var(--rarity) 78%, var(--back));
+
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  width: max-content;
+  min-width: 340px;
+  max-width: min(520px, 100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding-bottom: 10px;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 21px;
+  text-align: center;
+  color: var(--label);
+  background: var(--back);
+  border: 1px solid var(--strong);
+  box-shadow: 0 6px 24px #000a;
+}
+
+.rarity-normal {
+  --rarity: #c8c8c8;
+}
+.rarity-magic {
+  --rarity: #8a8aff;
+}
+.rarity-rare {
+  --rarity: #ffff75;
+}
+.rarity-unique {
+  --rarity: #b16225;
+}
+.rarity-gem {
+  --rarity: #1aa29b;
+}

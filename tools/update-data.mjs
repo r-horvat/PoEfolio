@@ -8,9 +8,17 @@ import { join } from 'node:path';
 
 /** Item bases, uniques, mod texts and icons, exported from the game files. */
 const GAME_DATA = 'https://repoe-fork.github.io/poe2/';
-/** A copy of the trade site's list of searchable mods, so updating sends no requests to the trade site. */
-const TRADE_STATS =
-  'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/Data/TradeSiteStats.lua';
+/** Things the game files do not say. Nothing here comes from the trade site itself, so updating sends no requests to it. */
+const COMMUNITY_DATA =
+  'https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/Data/';
+/** Files with the mods of every unique item, by kind of item. */
+const UNIQUE_FILES = [
+  ...['amulet', 'axe', 'belt', 'body', 'boots', 'bow', 'buckler', 'claw', 'coin'],
+  ...['crestshield', 'crossbow', 'dagger', 'fishing', 'flail', 'flask', 'focus', 'gloves'],
+  ...['helmet', 'incursionlimb', 'jewel', 'mace', 'quarterstaff', 'quiver', 'ring', 'sceptre'],
+  ...['spear', 'staff', 'sword', 'talisman', 'targe', 'towershield', 'traptool', 'wand'],
+  ...['Special/Generated', 'Special/New', 'Special/race'],
+];
 
 const OUT_DIR = join(import.meta.dirname, '..', 'src-tauri', 'data');
 
@@ -192,6 +200,9 @@ function readTradeStats(lua) {
   return [...stats.values()];
 }
 
+/** Numbers that stand for something the game shows by name. The names are not in the export, so this says what it is. */
+const ID_HANDLERS = { headhunter_indexable_monster_mod_name: 'monster modifier' };
+
 /** One wording of a stat, e.g. for "increased" and for "reduced". */
 function readWording({ string, condition, index_handlers: handlers }, prefix) {
   const text = withoutLinks(string).replace(/\{\d+}/g, '#');
@@ -248,6 +259,10 @@ function buildStats(translations, tradeStats) {
         ids = { rune: ids.rune };
         on = ['Body Armour'];
       }
+      const idOf = wordings
+        .flatMap((w) => w.index_handlers.flat())
+        .map((h) => ID_HANDLERS[h])
+        .find(Boolean);
       const positive = read.find((w) => !w.negative && w.text.includes('#'))?.text;
       stats.push({
         matchers: [...matchers.values()],
@@ -255,6 +270,7 @@ function buildStats(translations, tradeStats) {
         ...(positive && LOWER_IS_BETTER.some((p) => p.test(positive)) && { lowerIsBetter: true }),
         // The site lists it as "reduced", so its numbers have the opposite sign.
         ...(siteWording?.negative && !onlyNegative && { inverted: true }),
+        ...(idOf && { idOf }),
         ...(on && { on }),
       });
     }
@@ -362,7 +378,18 @@ function weaponOf({ implicits, properties }, mods) {
   };
 }
 
-function buildItems(bases, uniques, affixes, mods) {
+/** Strength, dexterity and intelligence. The level is in the build code. */
+function requirementsOf({ requirements: r }) {
+  const attributes = [r?.strength ?? 0, r?.dexterity ?? 0, r?.intelligence ?? 0];
+  return attributes.some((a) => a > 0) ? { attributes } : {};
+}
+
+function flavourOf({ visual_identity: art }, flavours) {
+  const text = flavours[art?.id];
+  return text ? { flavour: text.split('\n').map(normalize).join('\n') } : {};
+}
+
+function buildItems(bases, uniques, affixes, mods, flavours) {
   const affixTags = new Set(affixes.flatMap((a) => a.on ?? []).map((tag) => tag.replace(/^-/, '')));
   const items = new Map();
   /** By name, the icons of all released bases that share it. */
@@ -384,6 +411,7 @@ function buildItems(bases, uniques, affixes, mods) {
         affixTags.has(tag),
       ),
       ...(weapon && { weapon }),
+      ...requirementsOf(base),
       ...iconOf(base),
     });
   }
@@ -395,27 +423,100 @@ function buildItems(bases, uniques, affixes, mods) {
     ...[...items.values()].sort(byName),
     ...Object.values(uniques)
       .filter((u) => !u.is_alternate_art)
-      .map((u) => ({ name: u.name, unique: true, ...iconOf(u) }))
+      .map((u) => ({ name: u.name, unique: true, ...iconOf(u), ...flavourOf(u, flavours) }))
       .sort(byName),
   ];
 }
 
-/** Names and icons of everything that fits into sockets: runes, soul cores, idols and so on. */
-const buildSocketables = (bases) =>
-  Object.values(bases)
-    .filter((b) => b.item_class === 'SoulCore' && b.release_state === 'released' && iconOf(b))
-    .map((b) => [b.name, iconOf(b).icon])
+/**
+ * The lines with numbers of every unique, as they are before corruption. Build codes only have the values of one copy,
+ * often without saying that they could be different.
+ */
+function buildUniqueMods(files) {
+  const uniques = new Map();
+  for (const [, block] of files.join('\n').matchAll(/\[\[\r?\n([\s\S]*?)\]\]/g)) {
+    const [name, , ...rest] = block.split('\n').map(normalize).filter(Boolean);
+    // Old versions of the item are listed too, the current one last.
+    const latest = String(rest.filter((line) => line.startsWith('Version: ')).length);
+    const lines = rest.flatMap((line) => {
+      const [, tags, text] = /^((?:\{[^}]*\})*)(.*)$/.exec(line);
+      const versions = /\{version:([^}]*)\}/.exec(tags)?.[1].split(',');
+      const isMod = /\d/.test(text) && !/^[A-Z][A-Za-z ]+: /.test(text);
+      return isMod && (!versions || versions.includes(latest)) ? [text] : [];
+    });
+    uniques.set(name, [...new Set([...(uniques.get(name) ?? []), ...lines])]);
+  }
+  return [...uniques].filter(([, lines]) => lines.length).sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/** Name, icon and effects of everything that fits into sockets: runes, soul cores, idols and so on. */
+const buildSocketables = (bases, augments) =>
+  Object.entries(bases)
+    .filter(([, b]) => b.item_class === 'SoulCore' && b.release_state === 'released' && iconOf(b))
+    .map(([id, b]) => {
+      const lines = Object.values(augments[id]?.categories ?? {})
+        .flatMap((c) => c.stat_text ?? [])
+        .flatMap((text) => withoutLinks(text).split('\n').map(normalize));
+      return [b.name, iconOf(b).icon, [...new Set(lines)]];
+    })
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-/** ID, name and icon of the rare support gems that are worth pricing. */
-const buildLineageGems = (gems, bases) =>
-  Object.entries(gems)
+/** The rare support gems that are worth pricing, with everything their tooltip shows. */
+function buildLineageGems({ gems, bases, skills, gemTags, flavours, gemList }) {
+  const squash = (text) => text.toLowerCase().replace(/[^a-z]/g, '');
+  const flavourByName = new Map(
+    Object.entries(flavours).flatMap(([id, text]) => {
+      const name = /^(.+?)(Lineage)?Support$/.exec(id)?.[1];
+      return name ? [[squash(name), text.split('\n').map(normalize).join('\n')]] : [];
+    }),
+  );
+  /** Gems of the same category cannot be used together. */
+  const categories = new Map(
+    [...gemList.matchAll(/gameId = "([^"]+)"(?:(?!gameId)[\s\S])*?gemFamily = "([^"]+)"/g)].map(
+      ([, id, category]) => [id, category],
+    ),
+  );
+  return Object.entries(gems)
     .filter(([id, { is_lineage, base_item: gem }]) => {
       // Gems that were never finished are marked as "do not translate".
       const finished = gem?.release_state === 'released' && !gem.display_name.startsWith('[DNT');
       return is_lineage && finished && iconOf(bases[id] ?? {});
     })
-    .map(([id, { base_item: gem }]) => [id, gem.display_name, iconOf(bases[id]).icon])
+    .map(([id, gem]) => {
+      const { display_name: name } = gem.base_item;
+      const lines = gem.grants_skills
+        .flatMap((skill) => skills[skill]?.stat_sets ?? [])
+        .flatMap(({ static: { stat_text: texts = {}, tooltip_order: order } = {} }) =>
+          (order ?? Object.keys(texts)).flatMap((stat) => texts[stat] ?? []),
+        )
+        // Some texts have line breaks in the middle of a sentence.
+        .map((text) => withoutLinks(text).replace(/\n(?=[a-z])/g, ' '))
+        .map((text) => text.split('\n').map(normalize).join('\n'));
+      const category = categories.get(id);
+      const flavour = flavourByName.get(squash(name));
+      return {
+        id,
+        name,
+        ...iconOf(bases[id]),
+        tags: gem.tags.flatMap((tag) => (gemTags[tag] ? [withoutLinks(gemTags[tag])] : [])),
+        ...(category && { category }),
+        level: bases[id].drop_level,
+        text: normalize(withoutLinks(gem.support_text ?? '')),
+        lines: [...new Set(lines)],
+        ...(flavour && { flavour }),
+      };
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** ID, name and icon of the gems that support gems can be linked to. */
+const buildSkills = (gems) =>
+  Object.entries(gems)
+    .filter(([, g]) => g.gem_type !== 'support' && g.base_item?.release_state === 'released')
+    .map(([id, g]) => {
+      const file = /^(Art\/2DArt\/SkillIcons\/.+)\.dds$/.exec(g.icon_dds_file ?? '')?.[1];
+      return [id, g.base_item.display_name, file ? `${GAME_DATA}${file}.png` : null];
+    })
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
 /** One entry per line keeps diffs readable. */
@@ -423,25 +524,36 @@ const format = (rows) => `[\n${rows.map((r) => JSON.stringify(r)).join(',\n')}\n
 
 const force = process.argv.includes('--force');
 console.log('Downloading game data');
-const [version, bases, uniques, mods, gems, translations, lua] = await Promise.all([
-  download(`${GAME_DATA}version.txt`),
-  gameData('base_items'),
-  gameData('uniques'),
-  gameData('mods'),
-  gameData('skill_gems'),
-  gameData('stat_translations/stat_descriptions'),
-  download(TRADE_STATS),
-]);
-const tradeStats = readTradeStats(lua);
+const [version, bases, uniques, mods, gems, skills, gemTags, augments, flavours, translations] =
+  await Promise.all([
+    download(`${GAME_DATA}version.txt`),
+    gameData('base_items'),
+    gameData('uniques'),
+    gameData('mods'),
+    gameData('skill_gems'),
+    gameData('skills'),
+    gameData('gem_tags'),
+    gameData('augments'),
+    gameData('flavour'),
+    gameData('stat_translations/stat_descriptions'),
+  ]);
+const [tradeList, gemList, ...uniqueLists] = await Promise.all(
+  ['TradeSiteStats', 'Gems', ...UNIQUE_FILES.map((name) => `Uniques/${name}`)].map((name) =>
+    download(`${COMMUNITY_DATA}${name}.lua`),
+  ),
+);
+const tradeStats = readTradeStats(tradeList);
 const stats = buildStats(translations, tradeStats);
 const affixes = buildAffixes(mods);
 const files = {
   'affixes.json': affixes,
-  'items.json': buildItems(bases, uniques, affixes, mods),
-  'lineage-gems.json': buildLineageGems(gems, bases),
-  'socketables.json': buildSocketables(bases),
+  'items.json': buildItems(bases, uniques, affixes, mods, flavours),
+  'lineage-gems.json': buildLineageGems({ gems, bases, skills, gemTags, flavours, gemList }),
+  'skills.json': buildSkills(gems),
+  'socketables.json': buildSocketables(bases, augments),
   'stats.json': stats,
   'trade-stats.json': tradeStats,
+  'unique-mods.json': buildUniqueMods(uniqueLists),
 };
 
 // Check everything before writing anything, so a broken download cannot leave a mix behind.

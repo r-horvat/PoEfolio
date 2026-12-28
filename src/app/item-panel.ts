@@ -1,8 +1,16 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input } from '@angular/core';
 import { Defence, ItemMod, ModKind, Price, WeaponStatKind } from './api';
-import { BuildStore, Choice, Entry, ModFilter, canHaveQuality, describe } from './build-store';
-import { age, divine, exalted, timeSince } from './format';
+import {
+  BuildStore,
+  Choice,
+  Entry,
+  ModFilter,
+  canHaveQuality,
+  describe,
+  priceOf,
+} from './build-store';
+import { age, categoryName, divine, exalted, timeSince } from './format';
 
 const TAGS: Partial<Record<ModKind, string>> = {
   desecrated: 'Desecrated',
@@ -83,15 +91,7 @@ export class ItemPanel {
 
   protected readonly categoryName = computed(() => {
     const { category } = this.entry().item;
-    // The game data uses internal names for a few categories.
-    const names: Record<string, string> = {
-      Shield: 'tower shield',
-      Targe: 'targe',
-      CrestShield: 'crest shield',
-      TrapTool: 'trap',
-      Warstaff: 'quarterstaff',
-    };
-    return category ? (names[category] ?? category.toLowerCase()) : 'item';
+    return category ? categoryName(category).toLowerCase() : 'item';
   });
 
   protected readonly canHaveSockets = computed(() => {
@@ -193,6 +193,8 @@ export class ItemPanel {
   protected setSource(key: 'corrupted' | 'fractured' | 'desecrated', choice: Choice): void {
     this.store.setFilters(this.index(), { [key]: choice });
   }
+
+  protected readonly price = computed(() => priceOf(this.entry(), this.store.priceBasis()));
 
   protected inExalted(value: number): string {
     const amount = exalted(value, this.store.leagueRates()?.exaltedPerDivine);

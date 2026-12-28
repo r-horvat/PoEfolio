@@ -1,0 +1,29 @@
+.supports {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.supports img {
+  width: 20px;
+  height: 20px;
+}
+
+.category {
+  color: var(--rarity);
+}
+
+.text {
+  color: #aa9e82;
+}
+
+.mod {
+  white-space: pre-line;
+  color: var(--mod);
+}
+
+/* Gems have the same flavour colour as uniques. */
+.flavour {
+  color: #b16225;
+}

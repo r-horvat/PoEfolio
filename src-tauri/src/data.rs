@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub static DATA: LazyLock<GameData> = LazyLock::new(GameData::load);
 
@@ -26,6 +26,8 @@ struct Stat {
     lower_is_better: bool,
     #[serde(default)]
     inverted: bool,
+    /// Set when its number is an ID, and says of what.
+    id_of: Option<String>,
     /// Item categories or unique names. Set when another stat with the same text applies to all other items.
     on: Option<Vec<String>>,
 }
@@ -43,6 +45,11 @@ struct ItemEntry {
     tags: Vec<String>,
     /// Set for bases that can attack, so not for wands, staves and sceptres.
     weapon: Option<Weapon>,
+    /// Strength, dexterity and intelligence needed. Set for bases only.
+    #[serde(default)]
+    attributes: [u32; 3],
+    /// Set for uniques only.
+    flavour: Option<String>,
     icon: Option<String>,
     /// By the game's ID, for bases that share their name but look different.
     #[serde(default)]
@@ -60,7 +67,7 @@ pub struct Weapon {
 }
 
 /// Lowest and highest hit by damage type.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Damage {
     pub physical: [f64; 2],
@@ -76,24 +83,57 @@ pub struct GameData {
     trade_ids_by_text: HashMap<String, Vec<String>>,
     bases: HashMap<String, ItemEntry>,
     unique_icons: HashMap<String, String>,
+    flavours: HashMap<String, String>,
     /// Runes, soul cores and everything else that fits into sockets.
-    socketable_icons: HashMap<String, String>,
+    socketables: HashMap<String, SocketableEntry>,
     /// By the game's ID, which build codes and the currency feed use too.
     lineage_gems: HashMap<String, Gem>,
+    /// By the game's ID.
+    skills: HashMap<String, Skill>,
 }
 
 #[derive(Debug)]
+pub struct SocketableEntry {
+    pub icon: String,
+    /// What it does, for all kinds of items it fits into.
+    pub lines: Vec<String>,
+}
+
+/// A support gem that is rare enough to matter for the cost of a build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Gem {
     pub name: String,
     pub icon: String,
+    pub tags: Vec<String>,
+    /// Gems of the same category cannot support the same skill.
+    pub category: Option<String>,
+    pub level: u32,
+    pub text: String,
+    pub lines: Vec<String>,
+    pub flavour: Option<String>,
 }
 
-/// What the lookup needs to know about the item to tell local from global stats.
+#[derive(Deserialize)]
+struct GemEntry {
+    id: String,
+    #[serde(flatten)]
+    gem: Gem,
+}
+
+/// A gem that support gems can be linked to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Skill {
+    pub name: String,
+    pub icon: Option<String>,
+}
+
+/// What the meaning of a mod depends on.
 #[derive(Debug, Clone, Copy)]
 pub struct ItemContext<'a> {
     pub category: Option<&'a str>,
     pub rarity: &'a str,
     pub name: &'a str,
+    pub corrupted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +144,8 @@ pub struct StatMatch {
     pub lower_is_better: bool,
     /// Value for wordings that contain no number themselves.
     pub implied_value: Option<f64>,
+    /// Set when its number is an ID, and says of what.
+    pub id_of: Option<String>,
 }
 
 impl GameData {
@@ -114,10 +156,12 @@ impl GameData {
             serde_json::from_str(include_str!("../data/trade-stats.json")).expect("bundled trade-stats.json is valid");
         let items: Vec<ItemEntry> =
             serde_json::from_str(include_str!("../data/items.json")).expect("bundled items.json is valid");
-        let socketables: Vec<(String, String)> =
+        let socketables: Vec<(String, String, Vec<String>)> =
             serde_json::from_str(include_str!("../data/socketables.json")).expect("bundled socketables.json is valid");
-        let gems: Vec<(String, String, String)> = serde_json::from_str(include_str!("../data/lineage-gems.json"))
+        let gems: Vec<GemEntry> = serde_json::from_str(include_str!("../data/lineage-gems.json"))
             .expect("bundled lineage-gems.json is valid");
+        let skills: Vec<(String, String, Option<String>)> =
+            serde_json::from_str(include_str!("../data/skills.json")).expect("bundled skills.json is valid");
 
         let mut stats_by_text: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, stat) in stats.iter().enumerate() {
@@ -131,11 +175,18 @@ impl GameData {
         }
         let mut bases = HashMap::new();
         let mut unique_icons = HashMap::new();
+        let mut flavours = HashMap::new();
         for item in items {
+            let name = item.name.to_lowercase();
             if !item.unique {
-                bases.entry(item.name.to_lowercase()).or_insert(item);
-            } else if let Some(icon) = item.icon {
-                unique_icons.entry(item.name.to_lowercase()).or_insert(icon);
+                bases.entry(name).or_insert(item);
+                continue;
+            }
+            if let Some(flavour) = item.flavour {
+                flavours.entry(name.clone()).or_insert(flavour);
+            }
+            if let Some(icon) = item.icon {
+                unique_icons.entry(name).or_insert(icon);
             }
         }
         Self {
@@ -144,13 +195,15 @@ impl GameData {
             trade_ids_by_text,
             bases,
             unique_icons,
-            socketable_icons: socketables
+            flavours,
+            socketables: socketables
                 .into_iter()
-                .map(|(name, icon)| (name.to_lowercase(), icon))
+                .map(|(name, icon, lines)| (name.to_lowercase(), SocketableEntry { icon, lines }))
                 .collect(),
-            lineage_gems: gems
+            lineage_gems: gems.into_iter().map(|entry| (entry.id, entry.gem)).collect(),
+            skills: skills
                 .into_iter()
-                .map(|(id, name, icon)| (id, Gem { name, icon }))
+                .map(|(id, name, icon)| (id, Skill { name, icon }))
                 .collect(),
         }
     }
@@ -181,6 +234,7 @@ impl GameData {
             inverted: stat.inverted,
             lower_is_better: stat.lower_is_better,
             implied_value: matcher.value,
+            id_of: stat.id_of.clone(),
         })
     }
 
@@ -197,6 +251,7 @@ impl GameData {
             inverted: false,
             lower_is_better: false,
             implied_value: None,
+            id_of: None,
         })
     }
 
@@ -221,8 +276,22 @@ impl GameData {
         self.lineage_gems.get(id)
     }
 
-    pub fn socketable_icon(&self, name: &str) -> Option<&str> {
-        self.socketable_icons.get(&name.to_lowercase()).map(String::as_str)
+    /// `None` for support gems.
+    pub fn skill(&self, id: &str) -> Option<&Skill> {
+        self.skills.get(id)
+    }
+
+    pub fn socketable(&self, name: &str) -> Option<&SocketableEntry> {
+        self.socketables.get(&name.to_lowercase())
+    }
+
+    /// Strength, dexterity and intelligence needed.
+    pub fn base_attributes(&self, base: &str) -> [u32; 3] {
+        self.bases.get(&base.to_lowercase()).map_or([0; 3], |b| b.attributes)
+    }
+
+    pub fn flavour(&self, unique_name: &str) -> Option<&str> {
+        self.flavours.get(&unique_name.to_lowercase()).map(String::as_str)
     }
 
     pub fn icon(&self, unique_name: Option<&str>, base: &str, base_id: Option<&str>) -> Option<&str> {
@@ -239,7 +308,9 @@ impl GameData {
     pub fn icons(&self) -> impl Iterator<Item = &str> {
         let bases = self.bases.values().flat_map(|b| b.icon.iter().chain(b.icons.values()));
         let bases = bases.map(String::as_str);
-        bases.chain(self.unique_icons.values().map(String::as_str))
+        let gems = self.lineage_gems.values().map(|g| &g.icon);
+        let skills = self.skills.values().filter_map(|s| s.icon.as_ref());
+        bases.chain(self.unique_icons.values().chain(gems).chain(skills).map(String::as_str))
     }
 
     /// Finds the base inside a magic or normal item name, e.g. "Thawing Charm of the Apprentice".

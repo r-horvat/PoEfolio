@@ -6,9 +6,11 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::{
-    data::{GameData, ItemContext, StatMatch},
+    data::{GameData, Gem, ItemContext, Skill, StatMatch},
     pob::{Defence, ModLine, PobBuild, PobItem},
-    tiers::{self, ItemAffixes},
+    tiers::{self, ItemAffixes, Tier},
+    tooltip::Tooltip,
+    unique_mods::can_differ,
     weapon::{self, WeaponStat},
 };
 
@@ -23,13 +25,14 @@ pub struct Build {
     pub lineage_gems: Vec<LineageGem>,
 }
 
-/// A support gem that is rare enough to matter for the cost of a build.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LineageGem {
     /// The game's ID, which the currency feed uses too.
     pub id: String,
-    pub name: String,
-    pub icon: String,
+    #[serde(flatten)]
+    pub gem: Gem,
+    /// The skill it is linked to in the build, in the active skill set if it is used there.
+    pub supports: Option<Skill>,
     /// How often it is used in all skill sets together. Every copy has to be bought.
     pub count: u32,
 }
@@ -64,6 +67,7 @@ pub struct Item {
     pub mirrored: bool,
     pub sanctified: bool,
     pub mods: Vec<ItemMod>,
+    pub tooltip: Tooltip,
 }
 
 /// A rune, soul core or similar in a socket.
@@ -113,7 +117,7 @@ pub enum ModKind {
 }
 
 impl ModKind {
-    fn of(line: &ModLine) -> Self {
+    pub fn of(line: &ModLine) -> Self {
         let has = |tag: &str| line.tags.iter().any(|t| t == tag);
         if has("rune") {
             Self::Rune
@@ -196,6 +200,9 @@ pub struct ItemMod {
     pub selected: bool,
     #[serde(skip)]
     lower_is_better: bool,
+    /// The value is an ID, so nearby values mean something else.
+    #[serde(skip)]
+    is_id: bool,
     /// The worst value that the tiers of its lines allow. `None` when no line has a tier.
     #[serde(skip)]
     tier_limit: Option<f64>,
@@ -215,7 +222,7 @@ pub fn prepare(build: PobBuild, data: &GameData) -> Build {
         ascendancy: build.ascendancy,
         level: build.level,
         unequipped: build.unequipped,
-        lineage_gems: lineage_gems(&build.gems, data),
+        lineage_gems: lineage_gems(&build.gem_groups, data),
         items: build
             .equipped
             .into_iter()
@@ -224,18 +231,25 @@ pub fn prepare(build: PobBuild, data: &GameData) -> Build {
     }
 }
 
-fn lineage_gems(ids: &[String], data: &GameData) -> Vec<LineageGem> {
+fn lineage_gems(groups: &[Vec<String>], data: &GameData) -> Vec<LineageGem> {
     let mut found: Vec<LineageGem> = Vec::new();
-    for id in ids {
-        if let Some(known) = found.iter_mut().find(|g| g.id == *id) {
-            known.count += 1;
-        } else if let Some(gem) = data.lineage_gem(id) {
-            found.push(LineageGem {
-                id: id.clone(),
-                name: gem.name.clone(),
-                icon: gem.icon.clone(),
-                count: 1,
+    for group in groups {
+        for id in group {
+            let Some(gem) = data.lineage_gem(id) else { continue };
+            let at = found.iter().position(|g| g.id == *id).unwrap_or_else(|| {
+                found.push(LineageGem {
+                    id: id.clone(),
+                    gem: gem.clone(),
+                    supports: None,
+                    count: 0,
+                });
+                found.len() - 1
             });
+            found[at].count += 1;
+            if found[at].supports.is_none() {
+                // A group starts with its skill gem.
+                found[at].supports = group.iter().find_map(|id| data.skill(id)).cloned();
+            }
         }
     }
     found
@@ -252,6 +266,7 @@ fn prepare_item(slot: String, item: PobItem, data: &GameData) -> Item {
         category: category.as_deref(),
         rarity: &item.rarity,
         name: &item.name,
+        corrupted: item.corrupted,
     };
     let has_tiers = matches!(item.rarity.as_str(), "MAGIC" | "RARE") && category.as_deref() != Some("Jewel");
     let affixes = has_tiers.then(|| ItemAffixes {
@@ -283,6 +298,7 @@ fn prepare_item(slot: String, item: PobItem, data: &GameData) -> Item {
     // Not from the finished mods: one that is added up from several sources no longer names them.
     let has = |kind| item.lines.iter().any(|l| ModKind::of(l) == kind);
     Item {
+        tooltip: Tooltip::new(&item, base.as_deref(), context, affixes, data),
         icon: data
             .icon(
                 unique.then_some(item.name.as_str()),
@@ -321,7 +337,7 @@ fn socketables(runes: Vec<Option<String>>, sockets: u32, data: &GameData) -> Vec
         .into_iter()
         .map(|rune| {
             rune.map(|name| Socketable {
-                icon: data.socketable_icon(&name).map(str::to_owned),
+                icon: data.socketable(&name).map(|s| s.icon.clone()),
                 name,
             })
         })
@@ -479,6 +495,23 @@ fn take_pseudo_totals(mods: &mut [ItemMod]) -> Vec<PseudoTotal> {
     totals
 }
 
+pub fn line_tier(line: &ModLine, text: &RolledText, affixes: Option<ItemAffixes>) -> Option<Tier> {
+    let suffix = line.tags.iter().any(|t| t == "suffix");
+    affixes
+        .filter(|_| ModKind::of(line).is_affix())
+        .and_then(|item| tiers::find(text, suffix, item))
+}
+
+/// Lowest and highest value of every number in the line, as far as known.
+pub fn line_ranges(text: &RolledText, tier: Option<&Tier>) -> Vec<(f64, f64)> {
+    let own: Vec<_> = text.numbers.iter().map(Number::range).collect();
+    match tier {
+        // Lines with two rolls come without their ranges.
+        Some(tier) if own.iter().all(|(low, high)| low == high) => tier.rolls.clone(),
+        _ => own,
+    }
+}
+
 /// Also returns what every number in the line can be within its tier.
 fn line_details(
     line: &ModLine,
@@ -486,17 +519,8 @@ fn line_details(
     affixes: Option<ItemAffixes>,
 ) -> (LineDetails, Option<Vec<(f64, f64)>>) {
     let kind = ModKind::of(line);
-    let suffix = line.tags.iter().any(|t| t == "suffix");
-    let tier = affixes
-        .filter(|_| kind.is_affix())
-        .and_then(|item| tiers::find(text, suffix, item));
-    // Lines with two rolls come without their ranges.
-    let own: Vec<_> = text.numbers.iter().map(Number::range).collect();
-    let rolls = match &tier {
-        Some(tier) if own.iter().all(|(low, high)| low == high) => &tier.rolls,
-        _ => &own,
-    };
-    let rolls: Vec<String> = rolls
+    let tier = line_tier(line, text, affixes);
+    let rolls: Vec<String> = line_ranges(text, tier.as_ref())
         .iter()
         .filter(|(low, high)| low != high)
         .map(|(low, high)| {
@@ -521,8 +545,8 @@ fn build_mods(lines: &[ModLine], item: ItemContext, affixes: Option<ItemAffixes>
     while at < lines.len() {
         let line = &lines[at];
         let kind = ModKind::of(line);
-        let mut texts = vec![RolledText::new(&line.template, &line.tags)];
-        let mut found = find(&texts[0], kind, item, data);
+        let (text, mut found) = read_line(line, item, data);
+        let mut texts = vec![text];
         // A few mods are written over two lines, e.g. From Nothing.
         if found.is_none()
             && let Some(next) = lines.get(at + 1).filter(|n| ModKind::of(n) == kind)
@@ -545,15 +569,22 @@ fn build_mods(lines: &[ModLine], item: ItemContext, affixes: Option<ItemAffixes>
             .and_then(|(found, rolls)| found.tier_limit(&rolls.concat()));
         at += texts.len();
         let shown: Vec<String> = texts.iter().map(RolledText::display).collect();
-        let has_roll = texts.iter().any(|t| t.numbers.iter().any(|n| n.low != n.high));
+        // The standard mods say nothing about what corruption or an anointment added.
+        let added = matches!(kind, ModKind::Corruption | ModKind::Anointment);
+        let is_id = found.as_ref().is_some_and(|f| f.stat.id_of.is_some());
+        let varies =
+            |text: &RolledText| is_id || text.varies() || (!added && can_differ(item.name, text, item.corrupted));
 
-        let selected = found.is_some() && kind.is_affix() && {
-            // Uniques always have the same mods, so only what differs between two copies is worth a filter:
-            // jewel and desecrated mods, and fixed lines that belong to one variant.
-            item.rarity != "UNIQUE" || kind == ModKind::Desecrated || item.category == Some("Jewel") || !has_roll
-        };
+        let selected = found.is_some()
+            && if item.rarity == "UNIQUE" {
+                // Uniques are found by name. A filter is only worth it for what can be better or worse on another copy.
+                kind != ModKind::Rune && texts.iter().any(varies)
+            } else {
+                kind.is_affix()
+            };
         // The site adds up equal stats, so the search has to as well.
         if let Some(Found { stat, value, .. }) = &found
+            && !is_id
             && let Some(value) = *value
             && let Some(existing) = mods
                 .iter_mut()
@@ -585,6 +616,7 @@ fn build_mods(lines: &[ModLine], item: ItemContext, affixes: Option<ItemAffixes>
             inverted: stat.as_ref().is_some_and(|s| s.inverted),
             lower_is_better: stat.as_ref().is_some_and(|s| s.lower_is_better),
             trade_id: stat.map(|s| s.trade_id),
+            is_id,
             tier_limit,
             in_defences: false,
             in_weapon_stats: false,
@@ -592,7 +624,9 @@ fn build_mods(lines: &[ModLine], item: ItemContext, affixes: Option<ItemAffixes>
         });
     }
     for m in &mut mods {
-        if let Some(value) = m.value {
+        if m.is_id {
+            (m.min, m.max) = (m.value, m.value);
+        } else if let Some(value) = m.value {
             // Corruption can push a roll out of its tier. The item itself must still be found.
             let within = |limit: f64| {
                 if m.lower_is_better {
@@ -601,7 +635,8 @@ fn build_mods(lines: &[ModLine], item: ItemContext, affixes: Option<ItemAffixes>
                     limit.min(value)
                 }
             };
-            let decimals = if value.fract() == 0.0 { 0 } else { 1 };
+            // As many as the value has. With fewer, 0.17 would start at 0.2 and miss the item itself.
+            let decimals = (0..2).find(|&d| round(value, d) == value).unwrap_or(2);
             let start = round(with_slack(value, m.lower_is_better), decimals);
             // Beyond the tier, the search would be for worse mods.
             let limit = m.tier_limit.map_or(start, |limit| round(within(limit), 2));
@@ -621,7 +656,7 @@ fn with_slack(value: f64, lower_is_better: bool) -> f64 {
     if lower_is_better { value + slack } else { value - slack }
 }
 
-struct Found {
+pub struct Found {
     stat: StatMatch,
     /// Positions of the numbers that make up the value.
     rolled: Vec<usize>,
@@ -642,6 +677,20 @@ impl Found {
         let sign = if self.stat.negate { -1.0 } else { 1.0 };
         (!numbers.is_empty()).then(|| sign * numbers.iter().sum::<f64>() / numbers.len() as f64)
     }
+}
+
+/// Splits a line at its numbers and looks up its stat.
+pub fn read_line(line: &ModLine, item: ItemContext, data: &GameData) -> (RolledText, Option<Found>) {
+    let mut text = RolledText::new(&line.template, &line.tags);
+    let found = find(&text, ModKind::of(line), item, data);
+    if let Some(Found { stat, rolled, .. }) = &found
+        && let Some(what) = &stat.id_of
+    {
+        for &i in rolled {
+            text.numbers[i].set_id_of(what);
+        }
+    }
+    (text, found)
 }
 
 fn find(text: &RolledText, kind: ModKind, item: ItemContext, data: &GameData) -> Option<Found> {
@@ -668,7 +717,7 @@ fn find(text: &RolledText, kind: ModKind, item: ItemContext, data: &GameData) ->
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Number {
-    value: f64,
+    pub value: f64,
     low: f64,
     high: f64,
     text: String,
@@ -678,6 +727,12 @@ impl Number {
     /// Some ranges are written with the higher number first.
     pub fn range(&self) -> (f64, f64) {
         (self.low.min(self.high), self.low.max(self.high))
+    }
+
+    /// An ID has no range that would say how good it is.
+    fn set_id_of(&mut self, what: &str) {
+        (self.low, self.high) = (self.value, self.value);
+        self.text = format!("{what} #{}", self.value);
     }
 }
 
@@ -746,12 +801,35 @@ impl RolledText {
         Self { parts, numbers }
     }
 
+    /// Whether the text itself has a range.
+    pub fn varies(&self) -> bool {
+        self.numbers.iter().any(|n| n.low != n.high)
+    }
+
     /// The same for all rolls and tiers of a mod.
     pub fn key(&self) -> String {
         self.render(|_| "#".into()).to_lowercase()
     }
 
-    fn display(&self) -> String {
+    /// Adds up the numbers of two lines with the same text.
+    pub fn add(&mut self, other: &Self) {
+        for (sum, number) in self.numbers.iter_mut().zip(&other.numbers) {
+            let value = round(sum.value + number.value, 2);
+            let sign = if sum.text.starts_with('+') && value >= 0.0 {
+                "+"
+            } else {
+                ""
+            };
+            *sum = Number {
+                value,
+                low: value,
+                high: value,
+                text: format!("{sign}{value}"),
+            };
+        }
+    }
+
+    pub fn display(&self) -> String {
         self.render(|i| self.numbers[i].text.clone())
     }
 
@@ -855,6 +933,7 @@ mod tests {
                 category: Some(category),
                 rarity,
                 name: "A",
+                corrupted: false,
             },
             None,
             &DATA,
@@ -929,6 +1008,7 @@ mod tests {
                 category: Some("Helmet"),
                 rarity: "UNIQUE",
                 name,
+                corrupted: false,
             };
             DATA.find_stat("Enemies in your Presence are Blinded", "explicit", item)
                 .unwrap()
@@ -1035,16 +1115,66 @@ Implicits: 1
     }
 
     #[test]
-    fn selects_only_what_sets_uniques_apart() {
+    fn selects_only_variable_mods_on_uniques() {
         let lines = [
+            "{enchant}{range:0.2}(15-25)% increased maximum Energy Shield",
+            "{enchant}{rune}+9% to Fire Resistance",
             "{range:0.5}(10-20)% increased Attack Speed",
-            "{desecrated}{range:0.5}+(10-20) to Strength",
+            "{desecrated}{range:0.5}+(10-20) to Intelligence",
+            "{desecrated}+1% to Maximum Cold Resistance",
             "+10 to Dexterity",
         ];
         let picked = |c, r| mods(c, r, &lines).iter().map(|m| m.selected).collect::<Vec<_>>();
-        assert_eq!(picked("Belt", "UNIQUE"), [false, true, true]);
-        assert_eq!(picked("Jewel", "UNIQUE"), [true, true, true]);
-        assert_eq!(picked("Belt", "RARE"), [true, true, true]);
+        let variable = [true, false, true, true, false, false];
+        assert_eq!(picked("Belt", "UNIQUE"), variable);
+        assert_eq!(picked("Jewel", "UNIQUE"), variable);
+        assert_eq!(picked("Belt", "RARE"), [false, false, true, true, true, true]);
+    }
+
+    #[test]
+    fn selects_fixed_mods_that_corruption_changed() {
+        let picked = |speed: u32, last_line: &str| -> Vec<bool> {
+            let xml = format!(
+                r#"<PathOfBuilding2><Build/><Items><Item id="1">Rarity: UNIQUE
+Coward's Legacy
+Mail Belt
+Implicits: 1
+{{enchant}}8% increased Movement Speed
+-19 to Strength
+{speed}% increased Movement Speed
+{last_line}</Item><ItemSet id="1"><Slot name="Belt" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+            );
+            let item = prepare(pob::parse_xml(&xml).unwrap(), &DATA).items.remove(0);
+            item.mods.iter().map(|m| m.selected).collect()
+        };
+        // The strength varies between copies, which the code does not say.
+        assert_eq!(picked(5, "Corrupted"), [false, true, false]);
+        assert_eq!(picked(6, "Corrupted"), [false, true, true]);
+        assert_eq!(picked(6, ""), [false, true, false]);
+    }
+
+    #[test]
+    fn searches_for_exactly_the_same_id() {
+        let line = "{unscalable}{enchant}{range:0.944444}When stealing (1-73), instead gain a random Shrine buff for 20 seconds";
+        let found = &mods("Belt", "UNIQUE", &[line])[0];
+        assert_eq!(
+            found.lines,
+            ["When stealing monster modifier #69, instead gain a random Shrine buff for 20 seconds"]
+        );
+        assert_eq!((found.min, found.max), (Some(69.0), Some(69.0)));
+        assert_eq!(found.trade_id.as_deref(), Some("enchant.stat_1263439668"));
+        assert!(found.selected && found.details[0].roll.is_none());
+
+        // Other IDs are other mods, so they do not add up.
+        let other = line.replace("0.944444", "0");
+        let both = mods("Belt", "UNIQUE", &[line, &other]);
+        assert_eq!(both.iter().map(|m| m.min).collect::<Vec<_>>(), [Some(69.0), Some(1.0)]);
+    }
+
+    #[test]
+    fn small_rolls_stay_within_their_own_search() {
+        let min = |line| one("Life Flask", line).min;
+        assert_eq!(min("{range:0.2}Gains (0.15-0.25) Charges per Second"), Some(0.15));
     }
 
     #[test]
@@ -1219,20 +1349,28 @@ Implicits: 1
     fn counts_lineage_gems_in_all_skill_sets() {
         let xml = r#"<PathOfBuilding2><Build/><Items><Item id="1">Rarity: NORMAL
 Gold Ring</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
-<Skills activeSkillSet="1">
+<Skills activeSkillSet="2">
   <SkillSet id="1"><Skill>
     <Gem gemId="Metadata/Items/Gems/SkillGemWhirlingBlades"><StatSetIndex/></Gem>
     <Gem gemId="Metadata/Items/Gem/SupportGemVoranasSiege"/><Gem nameSpec=""/>
   </Skill></SkillSet>
   <SkillSet id="2">
     <Skill><Gem gemId="Metadata/Items/Gem/SupportGemPietysMercy"/></Skill>
-    <Skill><Gem gemId="Metadata/Items/Gem/SupportGemVoranasSiege"/></Skill>
+    <Skill>
+      <Gem gemId="Metadata/Items/Gems/SkillGemHeraldOfAsh"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemVoranasSiege"/>
+    </Skill>
   </SkillSet>
 </Skills></PathOfBuilding2>"#;
         let gems = prepare(pob::parse_xml(xml).unwrap(), &DATA).lineage_gems;
-        let found: Vec<_> = gems.iter().map(|g| (g.name.as_str(), g.count)).collect();
-        assert_eq!(found, [("Vorana's Siege", 2), ("Dominus' Grasp", 1)]);
-        assert!(gems[0].icon.ends_with("/Lineage/VoranasSiege.png"));
+        let found: Vec<_> = gems.iter().map(|g| (g.gem.name.as_str(), g.count)).collect();
+        assert_eq!(found, [("Dominus' Grasp", 1), ("Vorana's Siege", 2)]);
+        assert!(gems[1].gem.icon.ends_with("/Lineage/VoranasSiege.png"));
+        assert_eq!(gems[0].supports, None);
+        // Not Whirling Blades, which is from a skill set that is not active.
+        let skill = gems[1].supports.as_ref().unwrap();
+        assert_eq!(skill.name, "Herald of Ash");
+        assert!(skill.icon.as_ref().unwrap().ends_with("/HeraldOfAshSkill.png"));
     }
 
     #[test]
@@ -1331,7 +1469,8 @@ Corrupted",
                 build.items.len()
             );
             for gem in &build.lineage_gems {
-                println!("  gem: {} x{}", gem.name, gem.count);
+                let skill = gem.supports.as_ref().map(|s| &s.name);
+                println!("  gem: {} x{} supports {skill:?}", gem.gem.name, gem.count);
             }
             for item in &build.items {
                 let icon = if item.icon.is_some() { "" } else { " [no icon]" };

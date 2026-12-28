@@ -125,7 +125,7 @@ pub fn find(line: &RolledText, suffix: bool, item: ItemAffixes) -> Option<Tier> 
 }
 
 /// Whether every range includes the matching one of `inner`.
-fn contains(outer: &[Number], inner: &[Number]) -> bool {
+pub fn contains(outer: &[Number], inner: &[Number]) -> bool {
     outer.iter().zip(inner).all(|(outer, inner)| {
         let ((low, high), (inner_low, inner_high)) = (outer.range(), inner.range());
         low <= inner_low && inner_high <= high

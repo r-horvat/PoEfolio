@@ -1,3 +1,5 @@
+import { League } from './api';
+
 /** Prices span from fractions of a Divine Orb to thousands, so precision follows the size. */
 export function divineAmount(value: number): string {
   const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
@@ -11,12 +13,28 @@ export const divine = (value: number) => `${divineAmount(value)} div`;
 export function exaltedAmount(value: number, perDivine: number | null | undefined): string | null {
   if (!perDivine) return null;
   const amount = value * perDivine;
+  if (amount > 0 && amount < 0.1) return String(Number(amount.toPrecision(1)));
   return Number(amount.toFixed(amount >= 10 ? 0 : 1)).toLocaleString('en-US');
 }
 
 export function exalted(value: number, perDivine: number | null | undefined): string | null {
   const amount = exaltedAmount(value, perDivine);
   return amount && `${amount} ex`;
+}
+
+/** A value in Divine Orbs as an amount of mirrors. Null when it is less than one, or when their price is unknown. */
+export function mirrorAmount(
+  value: number,
+  divinePerMirror: number | null | undefined,
+): string | null {
+  if (!divinePerMirror || value < divinePerMirror) return null;
+  const digits = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  return (value / divinePerMirror).toLocaleString('en-US', digits);
+}
+
+/** The price of one item. Never in mirrors, because an item can only be listed for whole ones. */
+export function itemPrice(value: number, rates: League | null): string {
+  return (value < 1 && exalted(value, rates?.exaltedPerDivine)) || divine(value);
 }
 
 export function age(unixSeconds: number, now = Date.now()): string {
@@ -41,6 +59,17 @@ export function timeSince(isoDate: string | null, now = Date.now()): string {
         : [Math.floor(minutes / (24 * 60)), 'day'];
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
+
+/** The game data uses internal names for a few categories. */
+const CATEGORY_NAMES: Record<string, string> = {
+  Coin: "Prospero's Coin",
+  Shield: 'Tower Shield',
+  CrestShield: 'Crest Shield',
+  TrapTool: 'Trap',
+  Warstaff: 'Quarterstaff',
+};
+
+export const categoryName = (category: string) => CATEGORY_NAMES[category] ?? category;
 
 export function period(seconds: number): string {
   if (seconds % 3600 === 0) return `${seconds / 3600} h`;

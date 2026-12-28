@@ -1,0 +1,189 @@
+b.changed,
+b.physical,
+p.changed {
+  color: var(--mod);
+}
+
+.damage::first-letter {
+  text-transform: uppercase;
+}
+
+.chaos {
+  --type: #cf208f;
+}
+.lightning {
+  --type: #ffd900;
+}
+.physical-dps {
+  --type: #949494;
+}
+.fire {
+  --type: #f0623a;
+}
+.cold {
+  --type: #5fb0ee;
+}
+
+b.chaos,
+b.lightning,
+b.fire,
+b.cold,
+span.chaos,
+span.lightning,
+span.fire,
+span.cold,
+span.physical-dps {
+  color: var(--type);
+}
+
+.box {
+  margin: 0 6px;
+}
+
+.box + .box {
+  margin-top: 5px;
+}
+
+/* The frame of a line fades out toward its text. */
+.line {
+  --edge: #322e28;
+  --fill: #0f0c0c;
+  --fade: 70px;
+
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 42px;
+  align-items: center;
+  min-height: 23px;
+  color: var(--mod);
+  border: 0 solid var(--edge);
+  border-width: 0 1px;
+  background:
+    linear-gradient(
+        to right,
+        var(--edge),
+        transparent var(--fade) calc(100% - var(--fade)),
+        var(--edge)
+      )
+      top / 100% 1px no-repeat,
+    linear-gradient(
+      to right,
+      var(--fill),
+      transparent var(--fade) calc(100% - var(--fade)),
+      var(--fill)
+    );
+}
+
+.line:last-child {
+  padding-bottom: 1px;
+  background:
+    linear-gradient(
+        to right,
+        var(--edge),
+        transparent var(--fade) calc(100% - var(--fade)),
+        var(--edge)
+      )
+      top / 100% 1px no-repeat,
+    linear-gradient(
+        to right,
+        var(--edge),
+        transparent var(--fade) calc(100% - var(--fade)),
+        var(--edge)
+      )
+      bottom / 100% 1px no-repeat,
+    linear-gradient(
+      to right,
+      var(--fill),
+      transparent var(--fade) calc(100% - var(--fade)),
+      var(--fill)
+    );
+}
+
+.plain .line {
+  border: 0;
+  background: none;
+}
+
+.rune,
+.corruption,
+.anointment,
+.crafted {
+  color: var(--light-mod);
+}
+
+.fractured {
+  color: #a39162;
+}
+
+.desecrated {
+  --edge: #576522;
+  --fill: #192103;
+}
+
+.source {
+  --source: var(--label);
+
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 11px;
+  color: var(--source);
+}
+
+.prefix {
+  --source: #ec7676;
+}
+
+.suffix {
+  --source: #7aaff1;
+}
+
+/* One bar per variable number: how good the roll is. */
+.rolls {
+  display: flex;
+  gap: 2px;
+  width: 27px;
+}
+
+.rolls i {
+  flex: 1;
+  height: 3px;
+  /* The worst roll still shows a dot. */
+  background: linear-gradient(
+    to right,
+    var(--source) max(2px, var(--roll)),
+    color-mix(in srgb, var(--source) 45%, var(--back)) 0
+  );
+}
+
+.rolls .perfect {
+  background: #f2c94c;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+}
+
+.icon img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+p.corrupted {
+  margin-top: 3px;
+  color: #d10000;
+}
+
+.shares {
+  display: flex;
+  flex-direction: row-reverse;
+  width: 120px;
+  height: 4px;
+  margin: 2px auto 0;
+}
+
+.shares i {
+  background: var(--type);
+}

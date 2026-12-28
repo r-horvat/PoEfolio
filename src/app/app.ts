@@ -1,20 +1,25 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { Api, UpdateProgress, toAppError } from './api';
+import { Api, PriceBasis, UpdateProgress, toAppError } from './api';
 import { BuildStore } from './build-store';
 import { Divider } from './divider';
 import { Equipment } from './equipment';
 import { ItemPanel } from './item-panel';
 import { Summary } from './summary';
+import { Tooltip } from './tooltip';
 
 @Component({
   selector: 'app-root',
-  imports: [Divider, Equipment, ItemPanel, Summary],
+  imports: [Divider, Equipment, ItemPanel, Summary, Tooltip],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
 export class App {
   private readonly api = inject(Api);
   protected readonly store = inject(BuildStore);
+  protected readonly PRICE_BASES: { value: PriceBasis; label: string }[] = [
+    { value: 'minimum', label: 'Minimum prices' },
+    { value: 'median', label: 'Median prices' },
+  ];
   protected readonly checkingForUpdate = signal(true);
   protected readonly update = signal<UpdateProgress | null>(null);
   protected readonly importing = signal(false);

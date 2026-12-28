@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { Api, AppError, Build, Item, Price, Search } from './api';
+import { Api, AppError, Build, Item, Price, PriceBasis, Search } from './api';
 import { BuildStore } from './build-store';
 
 const item = (change: Partial<Item> = {}): Item => ({
@@ -24,6 +24,15 @@ const item = (change: Partial<Item> = {}): Item => ({
   pseudo: [],
   mirrored: false,
   sanctified: false,
+  tooltip: {
+    facts: [],
+    defences: [],
+    weapon: null,
+    level: null,
+    attributes: [0, 0, 0],
+    lines: [],
+    flavour: null,
+  },
   mods: [
     {
       lines: ['+100 to maximum Life'],
@@ -76,7 +85,7 @@ class FakeApi {
     lineageGems: [
       { id: 'siege', name: "Vorana's Siege", icon: 'a', count: 2 },
       { id: 'call', name: "Atziri's Call", icon: 'b', count: 1 },
-    ],
+    ] as Build['lineageGems'],
     items: [
       item(),
       item({ slot: 'Ring 2' }),
@@ -88,6 +97,7 @@ class FakeApi {
     league: 'L',
     lastCode: 'code',
     splitPercent: 45,
+    priceBasis: 'median' as PriceBasis,
     ratesMaxAgeMinutes: 60,
     pricesMaxAgeMinutes: 30,
   });
@@ -97,11 +107,18 @@ class FakeApi {
     fetchedAt: 1,
     warning: null,
     leagues: [
-      { name: 'L', exaltedPerDivine: 300, chaosPerDivine: 20, gems: { siege: 35.5 } as Gems },
+      {
+        name: 'L',
+        exaltedPerDivine: 300,
+        chaosPerDivine: 20,
+        divinePerMirror: null,
+        gems: { siege: 35.5 } as Gems,
+      },
       {
         name: 'HC',
         exaltedPerDivine: 300,
         chaosPerDivine: 20,
+        divinePerMirror: null,
         gems: { siege: 50, call: 9 } as Gems,
       },
     ],
@@ -214,6 +231,32 @@ describe('BuildStore', () => {
     expect([store.split(), api.saved.length]).toEqual([50, 0]);
     store.setSplit({ value: 52, done: true });
     expect(api.saved).toMatchObject([{ splitPercent: 52, lastCode: 'code' }]);
+  });
+
+  it('switches between median and minimum prices without a new search', async () => {
+    void store.priceOne(0);
+    const listing = (divine: number) => ({
+      amount: divine,
+      currency: 'divine',
+      divine,
+      posted: null,
+    });
+    api.searches[0].resolve({ ...price(5), listings: [listing(2), listing(5), listing(9)] });
+    await vi.waitFor(() => expect(store.pricing()).toBe(false));
+    store.setIncluded(0, true);
+    expect(store.summary().total).toBe(5);
+
+    store.setPriceBasis('minimum');
+    expect(store.summary().total).toBe(2);
+    expect(api.searches.length).toBe(1);
+    expect(api.saved).toMatchObject([{ priceBasis: 'minimum', lastCode: 'code' }]);
+  });
+
+  it('restores the kind of price', async () => {
+    const saved = await api.getSettings();
+    vi.spyOn(api, 'getSettings').mockResolvedValue({ ...saved, priceBasis: 'minimum' });
+    await store.init();
+    expect(store.priceBasis()).toBe('minimum');
   });
 
   it('searches rares by category and uniques by name', async () => {

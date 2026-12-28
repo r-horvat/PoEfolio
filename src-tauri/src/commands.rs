@@ -40,6 +40,15 @@ struct RatesState {
     failure: Option<(u64, String)>,
 }
 
+/// Which of the listings found for an item gives its price.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PriceBasis {
+    #[default]
+    Minimum,
+    Median,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -48,6 +57,7 @@ pub struct Settings {
     pub last_code: Option<String>,
     /// Width of the equipment side in percent.
     pub split_percent: f64,
+    pub price_basis: PriceBasis,
     pub rates_max_age_minutes: u64,
     pub prices_max_age_minutes: u64,
 }
@@ -58,6 +68,7 @@ impl Default for Settings {
             league: None,
             last_code: None,
             split_percent: 60.0,
+            price_basis: PriceBasis::default(),
             rates_max_age_minutes: 60,
             prices_max_age_minutes: 30,
         }
@@ -89,6 +100,8 @@ struct LeagueInfo {
     name: String,
     exalted_per_divine: Option<f64>,
     chaos_per_divine: Option<f64>,
+    /// Often unknown outside the main league, because few are sold there.
+    divine_per_mirror: Option<f64>,
     /// Prices of the lineage gems in Divine Orbs, by the game's ID.
     gems: HashMap<String, f64>,
 }
@@ -190,6 +203,7 @@ pub async fn get_rates(app: AppHandle, state: State<'_, AppState>) -> Result<Rat
                 name: name.to_owned(),
                 exalted_per_divine: per_divine(name, "exalted"),
                 chaos_per_divine: per_divine(name, "chaos"),
+                divine_per_mirror: r.to_divine(name, "mirror", 1.0),
                 gems: r.leagues.get(name).map(|l| l.gems.clone()).unwrap_or_default(),
             })
             .collect()
@@ -257,4 +271,20 @@ pub fn open_in_browser(app: AppHandle, search: Search) -> Result<()> {
     app.opener()
         .open_url(search.url(), None::<&str>)
         .map_err(|e| AppError::new(ErrorKind::Storage, format!("Could not open the browser: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_settings_of_older_versions() {
+        let settings = |json: &str| serde_json::from_str::<Settings>(json).unwrap();
+        let old = settings(r#"{"league":"L","splitPercent":45}"#);
+        assert_eq!(
+            (old.league.as_deref(), old.price_basis),
+            (Some("L"), PriceBasis::Minimum)
+        );
+        assert_eq!(settings(r#"{"priceBasis":"median"}"#).price_basis, PriceBasis::Median);
+    }
 }

@@ -7,10 +7,15 @@ import { Summary } from './summary';
 describe('Summary', () => {
   const text = (element: HTMLElement) => element.textContent?.replace(/\s+/g, ' ').trim();
 
-  function show() {
+  function show(total = 1.5) {
     const store = {
-      summary: signal({ included: 2, priced: 2, total: 1.5 }),
-      leagueRates: signal({ name: 'L', exaltedPerDivine: 300, chaosPerDivine: 20 }),
+      summary: signal({ included: 2, priced: 2, total }),
+      leagueRates: signal({
+        name: 'L',
+        exaltedPerDivine: 300,
+        chaosPerDivine: 20,
+        divinePerMirror: 2666,
+      }),
       rates: signal(null),
       pricing: signal(false),
       unpriced: signal([]),
@@ -50,6 +55,20 @@ describe('Summary', () => {
     const icons = [...element.querySelectorAll('img')].map((i) => i.alt);
     expect(icons).toEqual(['Divine Orb', 'Exalted Orb', 'Divine Orb', 'Chaos Orb', 'Exalted Orb']);
     expect(text(element.querySelector('.total')!)).toContain('1.5 about 450 2 items included');
+  });
+
+  it('shows a build in mirrors when it costs at least one', () => {
+    const { element } = show(3431.4);
+    const read = (selector: string) => {
+      const copy = element.querySelector(selector)!.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('img').forEach((i) => i.replaceWith(i.alt));
+      return text(copy);
+    };
+    expect(read('strong')).toBe('1.29 Mirror of Kalandra = 3,431 Divine Orb');
+    expect(read('.total')).not.toContain('about');
+    expect(read('.rates span')).toBe(
+      '1 Mirror of Kalandra = 2,666 Divine Orb, 1 Divine Orb = 20.0 Chaos Orb = 300 Exalted Orb',
+    );
   });
 
   it('falls back to names when icons cannot be loaded', () => {

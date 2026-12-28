@@ -1,7 +1,17 @@
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  OnDestroy,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  viewChild,
+} from '@angular/core';
 import { Api } from './api';
-import { BuildStore, priceOf } from './build-store';
-import { divine } from './format';
+import { BuildStore, mirrorsOf, priceOf } from './build-store';
+import { itemPrice } from './format';
+import { Hovered } from './hovered';
 import { Sockets } from './sockets';
 
 /** Pixels per inventory cell. Icons come in different resolutions, so their own size says nothing. */
@@ -14,12 +24,15 @@ export const CELL = 47;
   host: { '[class]': "'rarity-' + entry().item.rarity.toLowerCase()" },
   template: `
     <button
+      #tile
       type="button"
       class="tile"
       [class.selected]="store.selectedIndex() === index()"
       [class.included]="entry().included"
-      [title]="entry().item.name"
-      (click)="store.open(index())"
+      [attr.aria-label]="entry().item.name"
+      (click)="open(tile)"
+      (mouseenter)="hovered.current.set({ item: entry().item, tile })"
+      (mouseleave)="hovered.leave(tile)"
     >
       @if (entry().item.icon && !iconFailed()) {
         <img
@@ -50,9 +63,11 @@ export const CELL = 47;
   `,
   styleUrl: './tile.css',
 })
-export class ItemTile {
+export class ItemTile implements OnDestroy {
   protected readonly api = inject(Api);
   protected readonly store = inject(BuildStore);
+  protected readonly hovered = inject(Hovered);
+  private readonly tile = viewChild.required<ElementRef<Element>>('tile');
   readonly index = input.required<number>();
 
   protected readonly entry = computed(() => this.store.entries()[this.index()]);
@@ -70,10 +85,15 @@ export class ItemTile {
   });
   protected readonly noPrice = computed(() => {
     const { status } = this.entry().price;
-    return status === 'error' || (status === 'done' && priceOf(this.entry()) === null);
+    return (
+      status === 'error' ||
+      (status === 'done' && priceOf(this.entry(), this.store.priceBasis()) === null)
+    );
   });
   protected readonly badge = computed(() => {
-    const value = priceOf(this.entry());
+    const value = priceOf(this.entry(), this.store.priceBasis());
+    const mirrors = mirrorsOf(this.entry(), this.store.priceBasis());
+    if (mirrors) return `${mirrors} mirror`;
     switch (this.entry().price.status) {
       case 'none':
         return null;
@@ -84,7 +104,18 @@ export class ItemTile {
       case 'error':
         return 'failed';
       case 'done':
-        return value === null ? 'no price' : divine(value);
+        return value === null ? 'no price' : itemPrice(value, this.store.leagueRates());
     }
   });
+
+  /** Opening the panel moves the tiles, so the tooltip would no longer be next to its own. */
+  protected open(tile: Element): void {
+    this.hovered.leave(tile);
+    this.store.open(this.index());
+  }
+
+  /** A tile that is gone never reports that the mouse left it. */
+  ngOnDestroy(): void {
+    this.hovered.leave(this.tile().nativeElement);
+  }
 }

@@ -32,8 +32,9 @@ pub struct PobBuild {
     pub equipped: Vec<(String, PobItem)>,
     /// Items stored in the code but not used by the active set.
     pub unequipped: usize,
-    /// Game IDs of all skill and support gems in all skill sets. The same gem can be in several places.
-    pub gems: Vec<String>,
+    /// Game IDs of the skill and support gems in all skill sets, by the group they are linked in.
+    /// The active skill set comes first.
+    pub gem_groups: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +57,10 @@ pub struct PobItem {
     /// The game's ID of the base, only written when several bases share the name.
     pub base_id: Option<String>,
     pub item_level: Option<u32>,
+    pub level_required: Option<u32>,
     pub quality: Option<u32>,
+    /// Other lines of the header worth showing, such as "Limited to" and "1".
+    pub facts: Vec<(String, String)>,
     pub sockets: u32,
     /// What is in the sockets, in their order. `None` is an empty one.
     pub runes: Vec<Option<String>>,
@@ -187,12 +191,22 @@ pub fn parse_xml(xml: &str) -> Result<PobBuild> {
         .filter(|i| !equipped.iter().any(|(_, e)| e.id == i.id))
         .count();
 
-    let gems = child(root, "Skills")
+    let skills = child(root, "Skills");
+    let active_set = skills.and_then(|s| s.attribute("activeSkillSet"));
+    let mut groups: Vec<Node> = skills
         .iter()
         .flat_map(Node::descendants)
-        .filter(|n| n.has_tag_name("Gem"))
-        .filter_map(|n| n.attribute("gemId"))
-        .map(str::to_owned)
+        .filter(|n| n.has_tag_name("Skill"))
+        .collect();
+    groups.sort_by_key(|group| group.parent().and_then(|set| set.attribute("id")) != active_set);
+    let gem_groups = groups
+        .into_iter()
+        .map(|group| {
+            children(group, "Gem")
+                .filter_map(|gem| gem.attribute("gemId"))
+                .map(str::to_owned)
+                .collect()
+        })
         .collect();
 
     Ok(PobBuild {
@@ -204,7 +218,7 @@ pub fn parse_xml(xml: &str) -> Result<PobBuild> {
         level: attr_u32(build, "level").unwrap_or(0),
         equipped,
         unequipped,
-        gems,
+        gem_groups,
     })
 }
 
@@ -282,6 +296,14 @@ fn parse_item(id: u32, text: &str) -> Option<PobItem> {
         match key {
             "Base Type Id" => item.base_id = Some(value.to_owned()),
             "Item Level" => item.item_level = value.parse().ok(),
+            "LevelReq" => item.level_required = value.parse().ok().filter(|v| *v > 0),
+            "Limited to" | "Radius" | "Spirit" | "Catalyst" => item.facts.push((key.to_owned(), value.to_owned())),
+            // Belongs to the catalyst in the line before.
+            "CatalystQuality" => {
+                if let Some((_, catalyst)) = item.facts.last_mut().filter(|(key, _)| key == "Catalyst") {
+                    *catalyst += &format!(" +{value}%");
+                }
+            }
             "Quality" => item.quality = value.trim_start_matches('+').trim_end_matches('%').parse().ok(),
             "Sockets" => item.sockets = value.chars().filter(|c| c.is_ascii_alphabetic()).count() as u32,
             "Prefix" | "Suffix" if value != "None" => item.affixes.push(split_tags(value).1),

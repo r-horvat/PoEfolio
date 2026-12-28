@@ -1,4 +1,25 @@
-import { timeSince } from './format';
+import { League } from './api';
+import { itemPrice, timeSince } from './format';
+
+describe('itemPrice', () => {
+  const rates = { exaltedPerDivine: 300, divinePerMirror: 2666 } as League;
+
+  it.each([
+    [0.0001, '0.03 ex'],
+    [0.05, '15 ex'],
+    [0.999, '300 ex'],
+    [1, '1 div'],
+    [2665, '2,665 div'],
+    [3000, '3,000 div'],
+  ])('%d divine is %s', (value, expected) => expect(itemPrice(value, rates)).toBe(expected));
+
+  it('stays in divine when a rate is missing', () => {
+    const unknown = { exaltedPerDivine: null, divinePerMirror: null } as League;
+    expect(itemPrice(0.5, unknown)).toBe('0.5 div');
+    expect(itemPrice(9000, unknown)).toBe('9,000 div');
+    expect(itemPrice(0.5, null)).toBe('0.5 div');
+  });
+});
 
 describe('timeSince', () => {
   const now = Date.parse('2026-12-26T12:00:00Z');

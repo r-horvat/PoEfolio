@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { Api, Build, Item, LineageGem } from './api';
+import { Api, Build, Item, LineageGem, Price, PriceBasis } from './api';
 import { BuildStore } from './build-store';
 import { ItemTile } from './item-tile';
 
@@ -16,6 +16,14 @@ const item = (change: Partial<Item>) =>
     pseudo: [],
     ...change,
   }) as Item;
+
+const LEAGUE = {
+  name: 'L',
+  exaltedPerDivine: 300,
+  chaosPerDivine: 20,
+  divinePerMirror: 2600,
+  gems: {},
+};
 
 describe('ItemTile', () => {
   let build: Item[];
@@ -34,9 +42,39 @@ describe('ItemTile', () => {
     const api: Partial<Api> = {
       importBuild: async () => ({ items: build, lineageGems: [] as LineageGem[] }) as Build,
       saveSettings: async () => undefined,
+      getRates: async () => ({ fetchedAt: 1, leagues: [LEAGUE], warning: null }),
       iconUrl: (icon) => `data:,${icon}`,
     };
     TestBed.configureTestingModule({ providers: [{ provide: Api, useValue: api }] });
+  });
+
+  it.each<[PriceBasis, string[], string]>([
+    // More than a mirror, but nobody asks for 1.15 mirrors.
+    ['minimum', ['3000 divine'], '3,000 div'],
+    ['minimum', ['1 mirror', '3000 divine'], '1 mirror'],
+    ['median', ['2900 divine', '2 mirror', '9000 divine'], '2 mirror'],
+    ['median', ['1 mirror', '1 mirror'], '1 mirror'],
+    // The price is between the two.
+    ['median', ['1 mirror', '3000 divine'], '2,800 div'],
+    ['median', ['1 mirror', '2 mirror'], '3,900 div'],
+    ['minimum', ['60 exalted'], '60 ex'],
+  ])('shows the %s of %j as %s', async (basis, listed, expected) => {
+    build = [item({ name: 'A' })];
+    const { store, fixture, find } = await show();
+    const values: Record<string, number> = { mirror: 2600, divine: 1, exalted: 1 / 300 };
+    const listings = listed.map((text) => {
+      const [amount, currency] = text.split(' ');
+      return { amount: +amount, currency, divine: +amount * values[currency], posted: null };
+    });
+    const middle = [listings[(listed.length - 1) >> 1], listings[listed.length >> 1]];
+    const medianDivine = (middle[0].divine + middle[1].divine) / 2;
+    const price: Price = { medianDivine, listings, skipped: [], total: 9, fetchedAt: 0 };
+    store.rates.set({ fetchedAt: 1, leagues: [LEAGUE], warning: null });
+    store.league.set('L');
+    store.setPriceBasis(basis);
+    store.entries.update(([entry]) => [{ ...entry, price: { status: 'done', price } }]);
+    fixture.detectChanges();
+    expect(find('.badge').textContent).toBe(expected);
   });
 
   it('names the base under the item when there is no icon', async () => {

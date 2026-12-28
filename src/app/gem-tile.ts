@@ -1,7 +1,17 @@
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  OnDestroy,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  viewChild,
+} from '@angular/core';
 import { Api } from './api';
 import { BuildStore } from './build-store';
-import { divine } from './format';
+import { itemPrice } from './format';
+import { Hovered } from './hovered';
 import { CELL } from './item-tile';
 
 /** One lineage gem. It has nothing to set up, so a click anywhere counts it in the total or takes it out. */
@@ -11,11 +21,14 @@ import { CELL } from './item-tile';
   template: `
     @let gem = entry().gem;
     <button
+      #tile
       type="button"
       class="tile"
       [class.included]="entry().included"
-      [title]="gem.name"
+      [attr.aria-label]="gem.name"
       (click)="store.setGemIncluded(index(), !entry().included)"
+      (mouseenter)="hovered.current.set({ gem, tile })"
+      (mouseleave)="hovered.leave(tile)"
     >
       @if (!iconFailed()) {
         <img
@@ -34,7 +47,7 @@ import { CELL } from './item-tile';
       }
       @if (store.rates()) {
         <span class="badge" [class.no-price]="price() === null">{{
-          price() === null ? 'no price' : divine(price()!)
+          price() === null ? 'no price' : itemPrice(price()!, store.leagueRates())
         }}</span>
       }
     </button>
@@ -48,10 +61,12 @@ import { CELL } from './item-tile';
   `,
   styleUrl: './tile.css',
 })
-export class GemTile {
+export class GemTile implements OnDestroy {
   protected readonly api = inject(Api);
   protected readonly store = inject(BuildStore);
-  protected readonly divine = divine;
+  protected readonly hovered = inject(Hovered);
+  private readonly tile = viewChild.required<ElementRef<Element>>('tile');
+  protected readonly itemPrice = itemPrice;
   protected readonly CELL = CELL;
   readonly index = input.required<number>();
 
@@ -60,4 +75,9 @@ export class GemTile {
   protected readonly price = computed(() => this.store.gemPrices()[this.index()]);
   private readonly icon = computed(() => this.entry().gem.icon);
   protected readonly iconFailed = linkedSignal({ source: this.icon, computation: () => false });
+
+  /** A tile that is gone never reports that the mouse left it. */
+  ngOnDestroy(): void {
+    this.hovered.leave(this.tile().nativeElement);
+  }
 }

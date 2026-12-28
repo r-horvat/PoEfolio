@@ -258,13 +258,18 @@
     }
     @case ('done') {
       @let p = e.price.price;
-      @if (p.medianDivine !== null) {
+      @if (price(); as value) {
         <p class="price">
-          {{ divine(p.medianDivine) }} <small class="muted">{{ inExalted(p.medianDivine) }}</small>
+          {{ divine(value) }} <small class="muted">{{ inExalted(value) }}</small>
         </p>
         <p class="muted">
-          Median of the
-          {{ p.listings.length === 1 ? 'only listing' : p.listings.length + ' cheapest listings' }},
+          @if (p.listings.length === 1) {
+            The only listing with a known price,
+          } @else if (store.priceBasis() === 'median') {
+            Median of the {{ p.listings.length }} cheapest listings,
+          } @else {
+            Cheapest listing,
+          }
           {{ p.total }} found, {{ age(p.fetchedAt) }}
         </p>
       } @else if (p.total === 0) {

@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { LimitUsage } from './api';
 import { BuildStore } from './build-store';
 import { CurrencyIcon } from './currency-icon';
-import { age, divineAmount, exaltedAmount, period } from './format';
+import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format';
 
 /** Total cost of the included items, and the controls for pricing them. */
 @Component({
@@ -17,8 +17,18 @@ import { age, divineAmount, exaltedAmount, period } from './format';
           <span class="muted">Tick the corner of an item to count it</span>
         } @else {
           @if (s.priced) {
-            <strong>{{ divineAmount(s.total) }} <app-currency-icon of="divine" /></strong>
-            @if (exaltedAmount(s.total, store.leagueRates()?.exaltedPerDivine); as amount) {
+            @if (mirrors(); as amount) {
+              <strong>
+                {{ amount }} <app-currency-icon of="mirror" /> = {{ divineAmount(s.total) }}
+                <app-currency-icon of="divine" />
+              </strong>
+            } @else {
+              <strong>{{ divineAmount(s.total) }} <app-currency-icon of="divine" /></strong>
+            }
+            @if (
+              !mirrors() && exaltedAmount(s.total, store.leagueRates()?.exaltedPerDivine);
+              as amount
+            ) {
               <span class="muted">about {{ amount }} <app-currency-icon of="exalted" /></span>
             }
           } @else {
@@ -51,6 +61,10 @@ import { age, divineAmount, exaltedAmount, period } from './format';
     <div class="rates muted">
       @if (store.leagueRates(); as r) {
         <span>
+          @if (mirrors()) {
+            1 <app-currency-icon of="mirror" /> = {{ divineAmount(r.divinePerMirror!) }}
+            <app-currency-icon of="divine" />,
+          }
           1 <app-currency-icon of="divine" />
           @if (r.chaosPerDivine) {
             = {{ r.chaosPerDivine.toFixed(1) }} <app-currency-icon of="chaos" />
@@ -117,6 +131,11 @@ export class Summary {
   protected readonly exaltedAmount = exaltedAmount;
   protected readonly age = age;
   protected readonly now = signal(Date.now());
+
+  /** Only set when the build costs at least one mirror. */
+  protected readonly mirrors = computed(() =>
+    mirrorAmount(this.store.summary().total, this.store.leagueRates()?.divinePerMirror),
+  );
 
   protected readonly waitText = computed(() => {
     const until = this.store.waitingUntil();

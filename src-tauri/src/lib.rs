@@ -8,7 +8,9 @@ mod pob;
 mod pricing;
 mod rates;
 mod tiers;
+mod tooltip;
 mod trade;
+mod unique_mods;
 mod update;
 mod weapon;
 

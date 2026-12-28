@@ -69,6 +69,38 @@ export interface PseudoTotal {
   mods: number[];
 }
 
+/** One line of the mouseover, equal mods are added up. */
+export interface TooltipLine {
+  text: string;
+  kind: ModKind;
+  affix: 'prefix' | 'suffix' | null;
+  tier: number | null;
+  /** How good every variable number is, from 0 to 1. */
+  rolls: number[];
+  /** What the mod comes from, as far as known. */
+  icon: string | null;
+}
+
+/** The item as it is. The other values are made for searching, e.g. with full quality. */
+export interface Tooltip {
+  facts: [string, string][];
+  defences: [Defence, number][];
+  weapon: {
+    /** Lowest and highest hit. */
+    damage: Record<'physical' | 'fire' | 'cold' | 'lightning' | 'chaos', [number, number]>;
+    crit: number;
+    speed: number;
+    physicalDps: number;
+    elementalDps: number;
+    chaosDps: number;
+  } | null;
+  level: number | null;
+  /** Strength, dexterity and intelligence needed. */
+  attributes: [number, number, number];
+  lines: TooltipLine[];
+  flavour: string | null;
+}
+
 /** A rune, soul core or similar in a socket. */
 export interface Socketable {
   name: string;
@@ -103,6 +135,13 @@ export interface Item {
   mirrored: boolean;
   sanctified: boolean;
   mods: ItemMod[];
+  tooltip: Tooltip;
+}
+
+/** A gem that support gems can be linked to. */
+export interface Skill {
+  name: string;
+  icon: string | null;
 }
 
 /** A support gem that is rare enough to matter for the cost of a build. */
@@ -110,6 +149,15 @@ export interface LineageGem {
   id: string;
   name: string;
   icon: string;
+  tags: string[];
+  /** Gems of the same category cannot support the same skill. */
+  category: string | null;
+  level: number;
+  text: string;
+  lines: string[];
+  flavour: string | null;
+  /** The skill it is linked to in the build, in the active skill set if it is used there. */
+  supports: Skill | null;
   /** How often it is used in all skill sets together. */
   count: number;
 }
@@ -162,7 +210,7 @@ export interface Search {
 export interface Price {
   /** Null means there is no price, never zero. */
   medianDivine: number | null;
-  /** `posted` is an ISO date. */
+  /** Cheapest first. `posted` is an ISO date. */
   listings: { amount: number; currency: string; divine: number; posted: string | null }[];
   skipped: { amount: number | null; currency: string | null }[];
   total: number;
@@ -173,6 +221,8 @@ export interface League {
   name: string;
   exaltedPerDivine: number | null;
   chaosPerDivine: number | null;
+  /** Often unknown outside the main league, because few are sold there. */
+  divinePerMirror: number | null;
   /** Prices of the lineage gems traded in the last hour in Divine Orbs, by gem ID. */
   gems: Record<string, number>;
 }
@@ -183,11 +233,15 @@ export interface Rates {
   warning: string | null;
 }
 
+/** Which of the listings found for an item gives its price. */
+export type PriceBasis = 'minimum' | 'median';
+
 export interface Settings {
   league: string | null;
   lastCode: string | null;
   /** Width of the equipment side in percent. */
   splitPercent: number;
+  priceBasis: PriceBasis;
   ratesMaxAgeMinutes: number;
   pricesMaxAgeMinutes: number;
 }
