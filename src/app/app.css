@@ -71,15 +71,23 @@ aside {
   accent-color: var(--accent);
 }
 
-.import {
-  width: min(620px, 100% - 40px);
-  margin: auto;
+.import,
+.import form {
   display: grid;
   gap: 12px;
 }
 
+.import {
+  width: min(620px, 100% - 40px);
+  margin: auto;
+}
+
 .import h1 {
-  font-size: 28px;
+  justify-self: center;
+}
+
+.import h1 img {
+  display: block;
 }
 
 .import textarea {
@@ -88,6 +96,15 @@ aside {
   resize: vertical;
   font-family: Consolas, monospace;
   font-size: 12px;
+}
+
+.import textarea::placeholder {
+  color: color-mix(in srgb, var(--muted) 65%, transparent);
+}
+
+/* Makes room as soon as the user is about to paste. */
+.import textarea:focus::placeholder {
+  color: transparent;
 }
 
 .import button {

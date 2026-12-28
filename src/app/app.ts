@@ -1,15 +1,18 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { Api, PriceBasis, UpdateProgress, toAppError } from './api';
 import { BuildStore } from './build-store';
+import { BuildsMenu } from './builds-menu';
 import { Divider } from './divider';
 import { Equipment } from './equipment';
+import { Fetched } from './fetched';
 import { ItemPanel } from './item-panel';
+import { SavedBuilds } from './saved-builds';
 import { Summary } from './summary';
 import { Tooltip } from './tooltip';
 
 @Component({
   selector: 'app-root',
-  imports: [Divider, Equipment, ItemPanel, Summary, Tooltip],
+  imports: [BuildsMenu, Divider, Equipment, Fetched, ItemPanel, SavedBuilds, Summary, Tooltip],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
@@ -48,12 +51,22 @@ export class App {
     await this.store.init();
   }
 
-  protected async import(event: Event, code: string): Promise<void> {
+  protected import(event: Event, code: string): Promise<void> {
     event.preventDefault();
+    return this.load(() => this.store.import(code));
+  }
+
+  protected open(id: number): Promise<void> {
+    return this.load(() => this.store.openBuild(id));
+  }
+
+  private async load(action: () => Promise<void>): Promise<void> {
+    // A double click can come while the build is already loading.
+    if (this.importing()) return;
     this.importing.set(true);
     this.importError.set(null);
     try {
-      await this.store.import(code);
+      await action();
     } catch (e) {
       this.importError.set(toAppError(e).message);
     } finally {

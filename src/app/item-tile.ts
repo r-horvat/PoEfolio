@@ -9,7 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Api } from './api';
-import { BuildStore, mirrorsOf, priceOf } from './build-store';
+import { BuildStore, Entry, mirrorsOf, priceOf } from './build-store';
 import { itemPrice } from './format';
 import { Hovered } from './hovered';
 import { Sockets } from './sockets';
@@ -31,7 +31,7 @@ export const CELL = 47;
       [class.included]="entry().included"
       [attr.aria-label]="entry().item.name"
       (click)="open(tile)"
-      (mouseenter)="hovered.current.set({ item: entry().item, tile })"
+      (mouseenter)="hover(tile)"
       (mouseleave)="hovered.leave(tile)"
     >
       @if (entry().item.icon && !iconFailed()) {
@@ -92,8 +92,6 @@ export class ItemTile implements OnDestroy {
   });
   protected readonly badge = computed(() => {
     const value = priceOf(this.entry(), this.store.priceBasis());
-    const mirrors = mirrorsOf(this.entry(), this.store.priceBasis());
-    if (mirrors) return `${mirrors} mirror`;
     switch (this.entry().price.status) {
       case 'none':
         return null;
@@ -103,8 +101,11 @@ export class ItemTile implements OnDestroy {
         return 'searching';
       case 'error':
         return 'failed';
-      case 'done':
+      case 'done': {
+        const mirrors = mirrorsOf(this.entry(), this.store.priceBasis());
+        if (mirrors) return `${mirrors} mirror`;
         return value === null ? 'no price' : itemPrice(value, this.store.leagueRates());
+      }
     }
   });
 
@@ -115,6 +116,12 @@ export class ItemTile implements OnDestroy {
   }
 
   /** A tile that is gone never reports that the mouse left it. */
+  protected hover(tile: Element): void {
+    // Without an entry the build was just closed, and this tile is about to go too.
+    const entry: Entry | undefined = this.entry();
+    if (entry) this.hovered.current.set({ item: entry.item, tile });
+  }
+
   ngOnDestroy(): void {
     this.hovered.leave(this.tile().nativeElement);
   }

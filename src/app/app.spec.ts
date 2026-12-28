@@ -21,6 +21,10 @@ describe('App', () => {
       build: () => null,
       ready: () => true,
       notice: () => null,
+      builds: () => [{ id: 7, name: 'Storm', level: 90, class: 'Stormweaver' }],
+      openBuild: vi.fn(async () => {}),
+      renameBuild: vi.fn(async () => {}),
+      deleteBuild: vi.fn(async () => {}),
     };
     TestBed.configureTestingModule({
       providers: [
@@ -45,8 +49,67 @@ describe('App', () => {
     expect(await text()).toBe('PoEfolio Checking for updates');
     expect(store.init).not.toHaveBeenCalled();
     finish();
-    expect(await text()).toContain('Paste a Path of Building 2 code');
+    expect(await text()).toContain('choose Generate, then Copy');
     expect(store.init).toHaveBeenCalledOnce();
+  });
+
+  it('opens a saved build with a double click, or with the button', async () => {
+    const { store, text, finish, element } = await start();
+    finish();
+    await text();
+    const row = element.querySelector('app-saved-builds label')!;
+    const button = () => element.querySelector<HTMLButtonElement>('app-saved-builds .primary')!;
+    expect([...row.querySelectorAll('span')].map((s) => s.textContent)).toEqual([
+      'Storm',
+      'Level 90 Stormweaver',
+    ]);
+    expect(button().disabled).toBe(true);
+    row.dispatchEvent(new Event('dblclick'));
+    expect(store.openBuild).toHaveBeenCalledExactlyOnceWith(7);
+    await text();
+    row.querySelector('input')!.click();
+    await text();
+    button().click();
+    expect(store.openBuild).toHaveBeenCalledTimes(2);
+  });
+
+  it('renames a saved build, and deletes it only after a question', async () => {
+    // The test browser cannot show dialogs.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+    const { store, text, finish, element } = await start();
+    finish();
+    await text();
+    const click = async (label: string) => {
+      const inside = element.querySelector('dialog[open]') ?? element;
+      const buttons = [...inside.querySelectorAll('button')];
+      buttons.find((b) => b.textContent.trim() === label)!.click();
+      await text();
+    };
+    element.querySelector<HTMLInputElement>('app-saved-builds label input')!.click();
+    await text();
+
+    await click('Rename');
+    const name = element.querySelector<HTMLInputElement>('dialog[open] input')!;
+    expect(name.value).toBe('Storm');
+    name.value = 'Thunder';
+    await click('Save');
+    expect(store.renameBuild).toHaveBeenCalledExactlyOnceWith(7, 'Thunder');
+
+    await click('Delete');
+    expect(element.querySelector('dialog[open]')!.textContent).toContain(
+      'Are you sure you want to delete this build?',
+    );
+    await click('No');
+    expect(store.deleteBuild).not.toHaveBeenCalled();
+    await click('Delete');
+    await click('Yes');
+    expect(store.deleteBuild).toHaveBeenCalledExactlyOnceWith(7);
+    expect(element.querySelector('dialog[open]')).toBeNull();
   });
 
   it('shows the progress of an update', async () => {
@@ -61,7 +124,7 @@ describe('App', () => {
   it('opens when the update fails', async () => {
     const { store, text, fail } = await start();
     fail(new Error('offline'));
-    expect(await text()).toContain('Paste a Path of Building 2 code');
+    expect(await text()).toContain('choose Generate, then Copy');
     expect(store.init).toHaveBeenCalledOnce();
   });
 });

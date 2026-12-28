@@ -9,8 +9,8 @@ export function divineAmount(value: number): string {
 
 export const divine = (value: number) => `${divineAmount(value)} div`;
 
-/** A value in Divine Orbs as an amount of Exalted Orbs. */
-export function exaltedAmount(value: number, perDivine: number | null | undefined): string | null {
+/** A value in Divine Orbs as an amount of a cheaper currency. */
+export function currencyAmount(value: number, perDivine: number | null | undefined): string | null {
   if (!perDivine) return null;
   const amount = value * perDivine;
   if (amount > 0 && amount < 0.1) return String(Number(amount.toPrecision(1)));
@@ -18,7 +18,7 @@ export function exaltedAmount(value: number, perDivine: number | null | undefine
 }
 
 export function exalted(value: number, perDivine: number | null | undefined): string | null {
-  const amount = exaltedAmount(value, perDivine);
+  const amount = currencyAmount(value, perDivine);
   return amount && `${amount} ex`;
 }
 
@@ -58,6 +58,23 @@ export function timeSince(isoDate: string | null, now = Date.now()): string {
         ? [Math.floor(minutes / 60), 'hour']
         : [Math.floor(minutes / (24 * 60)), 'day'];
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+/** Like "5 seconds ago" or "2 days ago". */
+export function secondsAgo(unixSeconds: number, now: number): string {
+  const seconds = Math.max(0, Math.floor(now / 1000 - unixSeconds));
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'} ago`;
+  return `${timeSince(new Date(unixSeconds * 1000).toISOString(), now)} ago`;
+}
+
+/** Date and time in a regional format like "de-DE". Windows also has names that browsers do not know. */
+export function dateTime(unixSeconds: number, region: string | null): string {
+  const date = new Date(unixSeconds * 1000);
+  try {
+    return date.toLocaleString(region ?? undefined);
+  } catch {
+    return date.toLocaleString();
+  }
 }
 
 /** The game data uses internal names for a few categories. */

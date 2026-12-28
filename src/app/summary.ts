@@ -1,8 +1,9 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { LimitUsage } from './api';
 import { BuildStore } from './build-store';
+import { Clock } from './clock';
 import { CurrencyIcon } from './currency-icon';
-import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format';
+import { age, currencyAmount, divineAmount, mirrorAmount, period } from './format';
 
 /** Total cost of the included items, and the controls for pricing them. */
 @Component({
@@ -10,7 +11,7 @@ import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format
   imports: [CurrencyIcon],
   template: `
     <div class="total">
-      <span class="muted">Build cost</span>
+      <span class="muted">Total cost:</span>
       @if (store.summary(); as s) {
         @if (s.included === 0) {
           <strong>Nothing included</strong>
@@ -23,13 +24,12 @@ import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format
                 <app-currency-icon of="divine" />
               </strong>
             } @else {
-              <strong>{{ divineAmount(s.total) }} <app-currency-icon of="divine" /></strong>
-            }
-            @if (
-              !mirrors() && exaltedAmount(s.total, store.leagueRates()?.exaltedPerDivine);
-              as amount
-            ) {
-              <span class="muted">about {{ amount }} <app-currency-icon of="exalted" /></span>
+              <strong>
+                {{ divineAmount(s.total) }} <app-currency-icon of="divine" />
+                @if (currencyAmount(s.total, store.leagueRates()?.chaosPerDivine); as amount) {
+                  = {{ amount }} <app-currency-icon of="chaos" />
+                }
+              </strong>
             }
           } @else {
             <strong>No prices yet</strong>
@@ -50,11 +50,20 @@ import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format
       } @else {
         <button
           type="button"
+          title="Search again for the included items that already have a price"
+          [disabled]="!store.priced().length"
+          (click)="store.recheck()"
+        >
+          Recheck
+        </button>
+        <button
+          type="button"
           class="primary"
+          title="Search for the included items without a price"
           [disabled]="!store.unpriced().length"
           (click)="store.priceIncluded()"
         >
-          Price included items
+          Check prices
         </button>
       }
     </div>
@@ -69,7 +78,7 @@ import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format
           @if (r.chaosPerDivine) {
             = {{ r.chaosPerDivine.toFixed(1) }} <app-currency-icon of="chaos" />
           }
-          = {{ exaltedAmount(1, r.exaltedPerDivine) ?? '?' }} <app-currency-icon of="exalted" />
+          = {{ currencyAmount(1, r.exaltedPerDivine) ?? '?' }} <app-currency-icon of="exalted" />
         </span>
       }
       @if (store.rates(); as r) {
@@ -128,9 +137,9 @@ import { age, divineAmount, exaltedAmount, mirrorAmount, period } from './format
 export class Summary {
   protected readonly store = inject(BuildStore);
   protected readonly divineAmount = divineAmount;
-  protected readonly exaltedAmount = exaltedAmount;
+  protected readonly currencyAmount = currencyAmount;
   protected readonly age = age;
-  protected readonly now = signal(Date.now());
+  protected readonly now = inject(Clock).now;
 
   /** Only set when the build costs at least one mirror. */
   protected readonly mirrors = computed(() =>
@@ -160,8 +169,4 @@ export class Summary {
       fetches: text(known.usage.fetches) || 'none yet',
     };
   });
-
-  constructor() {
-    setInterval(() => this.now.set(Date.now()), 1000);
-  }
 }

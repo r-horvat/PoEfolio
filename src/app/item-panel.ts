@@ -10,7 +10,7 @@ import {
   describe,
   priceOf,
 } from './build-store';
-import { age, categoryName, divine, exalted, timeSince } from './format';
+import { categoryName, divine, exalted, timeSince } from './format';
 
 const TAGS: Partial<Record<ModKind, string>> = {
   desecrated: 'Desecrated',
@@ -81,7 +81,6 @@ export class ItemPanel {
     { key: 'desecrated', label: 'Desecrated' },
   ] as const;
   protected readonly divine = divine;
-  protected readonly age = age;
   protected readonly timeSince = timeSince;
   protected readonly describe = describe;
 

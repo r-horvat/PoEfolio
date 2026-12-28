@@ -1,5 +1,5 @@
 import { League } from './api';
-import { itemPrice, timeSince } from './format';
+import { dateTime, itemPrice, secondsAgo, timeSince } from './format';
 
 describe('itemPrice', () => {
   const rates = { exaltedPerDivine: 300, divinePerMirror: 2666 } as League;
@@ -35,4 +35,29 @@ describe('timeSince', () => {
     [null, ''],
     ['not a date', ''],
   ])('%s is %s', (date, expected) => expect(timeSince(date, now)).toBe(expected));
+});
+
+describe('secondsAgo', () => {
+  it.each([
+    // The computer clock may run behind.
+    [1005, '0 seconds ago'],
+    [999, '1 second ago'],
+    [941, '59 seconds ago'],
+    [940, '1 minute ago'],
+    [1000 - 7200, '2 hours ago'],
+    [1000 - 3 * 86400, '3 days ago'],
+  ])('%i is %s', (at, expected) => expect(secondsAgo(at, 1_000_000)).toBe(expected));
+});
+
+describe('dateTime', () => {
+  const noon = new Date(2026, 11, 28, 12, 30, 5).getTime() / 1000;
+
+  it('follows the regional format', () => {
+    expect(dateTime(noon, 'de-DE')).toBe('28.12.2026, 12:30:05');
+    expect(dateTime(noon, 'en-GB')).toBe('28/12/2026, 12:30:05');
+  });
+
+  it('copes with a name that only Windows knows', () => {
+    expect(dateTime(noon, 'es-ES_tradnl')).toBe(new Date(noon * 1000).toLocaleString());
+  });
 });

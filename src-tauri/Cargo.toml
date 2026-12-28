@@ -29,3 +29,7 @@ urlencoding = "2"
 rusqlite = { version = "0.44", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "charset", "gzip", "json", "system-proxy"] }
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
+
+# Already part of the build through other crates.
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.101"

@@ -11,6 +11,7 @@ use tauri_plugin_store::StoreExt;
 use tokio::sync::Notify;
 
 use crate::{
+    builds::{BuildInfo, Builds, NewBuild, Session, StoredBuild},
     data::DATA,
     db::Db,
     error::{AppError, ErrorKind, Result},
@@ -53,7 +54,7 @@ pub enum PriceBasis {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub league: Option<String>,
-    /// The last imported code, so the build is still there after a restart.
+    /// The open build of version 1.0. Newer ones keep it in `Builds`.
     pub last_code: Option<String>,
     /// Width of the equipment side in percent.
     pub split_percent: f64,
@@ -273,6 +274,65 @@ pub fn open_in_browser(app: AppHandle, search: Search) -> Result<()> {
         .map_err(|e| AppError::new(ErrorKind::Storage, format!("Could not open the browser: {e}")))
 }
 
+// The commands for builds are not async: they then run one after another, so an older session never replaces a
+// newer one.
+
+fn with_builds<T>(builds: &Mutex<Builds>, action: impl FnOnce(&Builds) -> Result<T>) -> Result<T> {
+    action(&builds.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
+#[tauri::command]
+pub fn get_session(builds: State<'_, Mutex<Builds>>) -> Result<Option<Session>> {
+    with_builds(&builds, Builds::session)
+}
+
+#[tauri::command]
+pub fn save_session(builds: State<'_, Mutex<Builds>>, session: Option<Session>) -> Result<()> {
+    with_builds(&builds, |b| b.save_session(session.as_ref()))
+}
+
+#[tauri::command]
+pub fn list_builds(builds: State<'_, Mutex<Builds>>) -> Result<Vec<BuildInfo>> {
+    with_builds(&builds, Builds::list)
+}
+
+#[tauri::command]
+pub fn get_build(builds: State<'_, Mutex<Builds>>, id: i64) -> Result<Option<StoredBuild>> {
+    with_builds(&builds, |b| b.get(id))
+}
+
+#[tauri::command]
+pub fn add_build(builds: State<'_, Mutex<Builds>>, build: NewBuild) -> Result<i64> {
+    with_builds(&builds, |b| b.add(&build))
+}
+
+#[tauri::command]
+pub fn update_build(builds: State<'_, Mutex<Builds>>, id: i64, state: String) -> Result<()> {
+    with_builds(&builds, |b| b.update(id, &state))
+}
+
+#[tauri::command]
+pub fn rename_build(builds: State<'_, Mutex<Builds>>, id: i64, name: String) -> Result<()> {
+    with_builds(&builds, |b| b.rename(id, &name))
+}
+
+#[tauri::command]
+pub fn delete_build(builds: State<'_, Mutex<Builds>>, id: i64) -> Result<()> {
+    with_builds(&builds, |b| b.delete(id))
+}
+
+/// The regional format chosen in Windows, for example "de-DE". The web view only knows the display language.
+#[tauri::command]
+pub fn region_format() -> Option<String> {
+    #[cfg(windows)]
+    return windows_registry::CURRENT_USER
+        .open(r"Control Panel\International")
+        .and_then(|key| key.get_string("LocaleName"))
+        .ok();
+    #[cfg(not(windows))]
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +346,11 @@ mod tests {
             (Some("L"), PriceBasis::Minimum)
         );
         assert_eq!(settings(r#"{"priceBasis":"median"}"#).price_basis, PriceBasis::Median);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_regional_format() {
+        assert!(region_format().is_some_and(|name| !name.is_empty()));
     }
 }

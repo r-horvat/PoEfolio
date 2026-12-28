@@ -1,5 +1,16 @@
 import { TestBed } from '@angular/core/testing';
-import { Api, AppError, Build, Item, Price, PriceBasis, Search } from './api';
+import {
+  Api,
+  AppError,
+  Build,
+  BuildInfo,
+  Item,
+  NewBuild,
+  Price,
+  PriceBasis,
+  Search,
+  Session,
+} from './api';
 import { BuildStore } from './build-store';
 
 const item = (change: Partial<Item> = {}): Item => ({
@@ -93,9 +104,29 @@ class FakeApi {
     ],
   };
   saved: unknown[] = [];
+  lastCode: string | null = null;
+  session: Session | null = { buildId: null, code: 'code', state: NOTHING_SAVED };
+  stored: (NewBuild & { id: number })[] = [];
+  getSession = async () => this.session;
+  saveSession = async (session: Session | null) => void (this.session = session);
+  listBuilds = async (): Promise<BuildInfo[]> => this.stored;
+  getBuild = async (id: number) => this.stored.find((b) => b.id === id) ?? null;
+  addBuild = async (build: NewBuild) => {
+    if (this.stored.some((b) => b.name === build.name)) throw { kind: 'input', message: 'In use' };
+    return this.stored.push({ ...build, id: this.stored.length + 1 });
+  };
+  renameBuild = async (id: number, name: string) => {
+    this.stored = this.stored.map((b) => (b.id === id ? { ...b, name } : b));
+  };
+  deleteBuild = async (id: number) => {
+    this.stored = this.stored.filter((b) => b.id !== id);
+  };
+  updateBuild = async (id: number, state: string) => {
+    this.stored = this.stored.map((b) => (b.id === id ? { ...b, state } : b));
+  };
   getSettings = async () => ({
     league: 'L',
-    lastCode: 'code',
+    lastCode: this.lastCode,
     splitPercent: 45,
     priceBasis: 'median' as PriceBasis,
     ratesMaxAgeMinutes: 60,
@@ -131,6 +162,8 @@ class FakeApi {
   onTradeUsage = async () => () => undefined;
 }
 
+const NOTHING_SAVED = JSON.stringify({ league: null, fetchedAt: null, gems: [], items: [] });
+
 const settle = () => new Promise((r) => setTimeout(r));
 
 describe('BuildStore', () => {
@@ -149,6 +182,178 @@ describe('BuildStore', () => {
     expect(store.build()?.level).toBe(90);
     expect(store.entries().some((e) => e.included)).toBe(false);
     expect(store.summary()).toEqual({ included: 0, priced: 0, total: 0 });
+  });
+
+  /** Starts the app again with what the last one left behind. */
+  async function restart(): Promise<BuildStore> {
+    await settle();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [{ provide: Api, useValue: api }] });
+    const next = TestBed.inject(BuildStore);
+    await next.init();
+    return next;
+  }
+
+  async function priceFirst(divine: number, fetchedAt: number): Promise<void> {
+    const done = store.priceOne(0);
+    api.searches.at(-1)!.resolve({ ...price(divine), fetchedAt });
+    await done;
+  }
+
+  it('continues after a restart where the user left off', async () => {
+    store.setLeague('HC');
+    store.open(0);
+    store.setMod(0, 0, { min: 50 });
+    store.setFilters(1, { corrupted: 'no' });
+    store.setGemIncluded(0, true);
+    await priceFirst(4, 1000);
+    const before = store.entries();
+
+    const next = await restart();
+    expect(next.entries()).toEqual(before);
+    expect(next.gems().map((g) => g.included)).toEqual([true, false]);
+    expect([next.league(), next.fetchedAt(), next.unsaved()]).toEqual(['HC', 1000, true]);
+    expect(next.summary()).toEqual({ included: 3, priced: 3, total: 104 });
+    expect(next.unpriced()).toEqual([]);
+    expect(api.searches.length).toBe(1);
+  });
+
+  it('starts without a build after the last one was closed', async () => {
+    store.setIncluded(0, true);
+    store.closeBuild();
+    const next = await restart();
+    expect([next.build(), next.ready(), next.notice()]).toEqual([null, true, null]);
+  });
+
+  it('takes over the build of version 1.0', async () => {
+    await settle();
+    api.session = null;
+    api.lastCode = 'old';
+    const next = await restart();
+    expect(next.build()?.level).toBe(90);
+    expect(api.saved.at(-1)).toMatchObject({ lastCode: null });
+    await settle();
+    expect(api.session).toMatchObject({ code: 'old', buildId: null });
+  });
+
+  it('drops filters and price when an update reads the item differently', async () => {
+    store.open(0);
+    store.open(1);
+    store.setFilters(1, { corrupted: 'no' });
+    await priceFirst(4, 1000);
+    api.build = {
+      ...api.build,
+      items: api.build.items.map((it, i) => (i === 0 ? { ...it, base: 'Iron Ring' } : it)),
+    };
+    const [first, second] = (await restart()).entries();
+    expect([first.included, first.price.status]).toEqual([true, 'none']);
+    expect(second.filters.corrupted).toBe('no');
+  });
+
+  it('knows when there is something to save', async () => {
+    expect([store.unsaved(), store.buildId()]).toEqual([false, null]);
+    store.setIncluded(0, true);
+    expect(store.unsaved()).toBe(true);
+    store.setIncluded(0, false);
+    expect(store.unsaved()).toBe(false);
+
+    store.setIncluded(0, true);
+    await store.saveBuildAs('Storm');
+    expect([store.unsaved(), store.buildId()]).toEqual([false, 1]);
+    expect(store.builds()).toMatchObject([{ name: 'Storm', level: 90 }]);
+    await expect(store.saveBuildAs('Storm')).rejects.toMatchObject({ message: 'In use' });
+
+    await priceFirst(4, 1000);
+    expect(store.unsaved()).toBe(true);
+    // Still unsaved after a restart, and still the same build.
+    const next = await restart();
+    expect([next.unsaved(), next.buildId()]).toEqual([true, 1]);
+    expect(await next.saveBuild()).toBe(true);
+    expect([next.unsaved(), api.stored.length]).toEqual([false, 1]);
+  });
+
+  it('opens a saved build with its prices and league, and goes back to the usual league', async () => {
+    store.setIncluded(0, true);
+    await priceFirst(4, 1000);
+    await store.saveBuildAs('Storm');
+    store.setLeague('HC');
+    expect(store.fetchedAt()).toBeNull();
+    store.closeBuild();
+
+    await store.openBuild(1);
+    expect(store.summary()).toEqual({ included: 1, priced: 1, total: 4 });
+    expect([store.league(), store.fetchedAt(), store.unsaved()]).toEqual(['L', 1000, false]);
+    store.closeBuild();
+    expect(store.league()).toBe('HC');
+  });
+
+  it('renames and deletes saved builds', async () => {
+    await store.saveBuildAs('Storm');
+    await store.saveBuildAs('Bow');
+    await store.renameBuild(1, 'Thunder');
+    expect(store.builds().map((b) => b.name)).toEqual(['Thunder', 'Bow']);
+    await store.deleteBuild(1);
+    expect(store.builds().map((b) => b.name)).toEqual(['Bow']);
+  });
+
+  it('rechecks only included items that already have a price', async () => {
+    [0, 1].forEach((i) => store.setIncluded(i, true));
+    await priceFirst(4, 1000);
+    const priceItem = vi.spyOn(api, 'priceItem');
+    const done = store.recheck();
+    expect(statuses()).toEqual(['pricing', 'none', 'none']);
+    // Not from the cache.
+    expect(priceItem).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
+    // The old price counts, and stays saved, until the new one is there.
+    expect([store.summary().total, store.fetchedAt()]).toEqual([4, 1000]);
+    await settle();
+    expect(JSON.parse(api.session!.state).items[0].price.medianDivine).toBe(4);
+
+    api.searches[1].resolve({ ...price(6), fetchedAt: 2000 });
+    await done;
+    expect([store.summary().total, store.fetchedAt()]).toEqual([6, 2000]);
+    expect(api.searches.length).toBe(2);
+  });
+
+  it('keeps the old prices when a recheck is stopped or fails', async () => {
+    [0, 1].forEach((i) => store.setIncluded(i, true));
+    let done = store.priceIncluded();
+    api.searches[0].resolve(price(4));
+    await settle();
+    api.searches[1].resolve(price(5));
+    await done;
+
+    done = store.recheck();
+    store.stop();
+    await done;
+    expect(statuses()).toEqual(['done', 'done', 'none']);
+    expect([store.summary().total, store.notice()]).toEqual([9, null]);
+
+    done = store.recheck();
+    api.searches[3].reject({ kind: 'network', message: 'Offline' });
+    await settle();
+    api.searches[4].resolve(price(7));
+    await done;
+    expect(store.summary().total).toBe(11);
+    expect(store.notice()).toBe('Test Hold keeps its old price. Offline');
+
+    // A price belongs to its filters, so it goes when they change during the recheck.
+    done = store.recheck();
+    store.setMod(0, 0, { min: 60 });
+    expect(store.summary().total).toBe(7);
+    store.stop();
+    await done;
+    expect(statuses()[0]).toBe('none');
+  });
+
+  it('keeps the date of the newest price', async () => {
+    expect(store.fetchedAt()).toBeNull();
+    await priceFirst(4, 1000);
+    // From the cache.
+    await priceFirst(4, 900);
+    expect(store.fetchedAt()).toBe(1000);
+    await priceFirst(4, 1100);
+    expect(store.fetchedAt()).toBe(1100);
   });
 
   it('includes an item with a click, and never excludes it with another one', () => {
@@ -230,7 +435,7 @@ describe('BuildStore', () => {
     store.setSplit({ value: 50, done: false });
     expect([store.split(), api.saved.length]).toEqual([50, 0]);
     store.setSplit({ value: 52, done: true });
-    expect(api.saved).toMatchObject([{ splitPercent: 52, lastCode: 'code' }]);
+    expect(api.saved).toMatchObject([{ splitPercent: 52, league: 'L' }]);
   });
 
   it('switches between median and minimum prices without a new search', async () => {
@@ -249,7 +454,7 @@ describe('BuildStore', () => {
     store.setPriceBasis('minimum');
     expect(store.summary().total).toBe(2);
     expect(api.searches.length).toBe(1);
-    expect(api.saved).toMatchObject([{ priceBasis: 'minimum', lastCode: 'code' }]);
+    expect(api.saved).toMatchObject([{ priceBasis: 'minimum', league: 'L' }]);
   });
 
   it('restores the kind of price', async () => {

@@ -1,18 +1,20 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import {
   Api,
   AppError,
   Build,
+  BuildInfo,
   Item,
   LineageGem,
-  Price,
   Rates,
   Search,
   PriceBasis,
+  Session,
   Settings,
   Usage,
   toAppError,
 } from './api';
+import { ItemPrice, knownPrice, readState, writeState } from './build-state';
 
 export type Choice = 'any' | 'yes' | 'no';
 
@@ -45,8 +47,10 @@ export interface Filters {
 export type TotalList = 'defences' | 'weaponStats' | 'pseudo';
 
 export type PriceState =
-  | { status: 'none' | 'queued' | 'pricing' }
-  | { status: 'done'; price: Price }
+  | { status: 'none' }
+  /** With the old price, if the item already had one. It counts until there is a new one. */
+  | { status: 'queued' | 'pricing'; price?: ItemPrice | null }
+  | { status: 'done'; price: ItemPrice }
   | { status: 'error'; error: AppError };
 
 export interface Entry {
@@ -82,7 +86,20 @@ export class BuildStore {
   /** Changes with every import and league, so answers to older searches can be dropped. */
   private generation = 0;
 
+  /** The code of the open build. */
+  private code = '';
+  /** The contents when the build was imported or last saved. */
+  private readonly savedState = signal('');
+  /** Session writes, one after another so that the newest one wins. */
+  private writing = Promise.resolve();
+
   readonly build = signal<Build | null>(null);
+  /** The saved build that the open one belongs to. */
+  readonly buildId = signal<number | null>(null);
+  /** The builds the user saved. */
+  readonly builds = signal<BuildInfo[]>([]);
+  /** When the last price of the build was fetched, in Unix seconds. */
+  private readonly lastFetch = signal<number | null>(null);
   readonly entries = signal<Entry[]>([]);
   readonly gems = signal<GemEntry[]>([]);
   readonly selectedIndex = signal<number | null>(null);
@@ -103,6 +120,22 @@ export class BuildStore {
     const index = this.selectedIndex();
     return index === null ? null : (this.entries()[index] ?? null);
   });
+
+  private readonly state = computed(() =>
+    writeState({
+      entries: this.entries(),
+      gems: this.gems(),
+      league: this.league(),
+      fetchedAt: this.lastFetch(),
+    }),
+  );
+
+  readonly unsaved = computed(() => this.build() !== null && this.state() !== this.savedState());
+
+  /** Null as long as the build has no prices. */
+  readonly fetchedAt = computed(() =>
+    this.entries().some((e) => knownPrice(e.price)) ? this.lastFetch() : null,
+  );
 
   readonly leagueRates = computed(
     () => this.rates()?.leagues.find((l) => l.name === this.league()) ?? null,
@@ -150,6 +183,22 @@ export class BuildStore {
     ),
   );
 
+  /** Included items that were searched before. */
+  readonly priced = computed(() =>
+    this.entries().flatMap(({ included, price }, index) =>
+      included && price.status === 'done' ? [index] : [],
+    ),
+  );
+
+  constructor() {
+    // Every change is kept at once, so closing the app never loses any.
+    effect(() => {
+      if (this.build()) {
+        void this.keepSession({ buildId: this.buildId(), code: this.code, state: this.state() });
+      }
+    });
+  }
+
   async init(): Promise<void> {
     void this.api.onTradeWait((seconds) => this.waitingUntil.set(Date.now() + seconds * 1000));
     void this.api.onTradeUsage((usage) => this.usage.set({ at: Date.now(), usage }));
@@ -158,7 +207,8 @@ export class BuildStore {
       this.league.set(this.settings.league);
       this.split.set(this.settings.splitPercent);
       this.priceBasis.set(this.settings.priceBasis);
-      if (this.settings.lastCode) this.show(await this.api.importBuild(this.settings.lastCode));
+      this.builds.set(await this.api.listBuilds());
+      await this.restoreSession();
     } catch (e) {
       this.notice.set(toAppError(e).message);
     }
@@ -179,10 +229,60 @@ export class BuildStore {
 
   /** Throws an AppError when the code is not usable; the current build then stays. */
   async import(code: string): Promise<void> {
-    this.show(await this.api.importBuild(code));
-    this.save({ lastCode: code.trim() });
+    this.show(await this.api.importBuild(code), code.trim());
     // The app may have been open for hours, and gem prices come with the rates.
     void this.loadRates();
+  }
+
+  /** Opens a saved build. Throws an AppError when that is not possible. */
+  async openBuild(id: number): Promise<void> {
+    const saved = await this.api.getBuild(id);
+    if (!saved) return;
+    this.show(await this.api.importBuild(saved.code), saved.code, { ...saved, id });
+    void this.loadRates();
+  }
+
+  /** Replaces the saved build with the open one. False if that failed. */
+  async saveBuild(): Promise<boolean> {
+    const id = this.buildId();
+    if (id === null) return false;
+    const state = this.state();
+    try {
+      await this.api.updateBuild(id, state);
+    } catch (e) {
+      this.notice.set(toAppError(e).message);
+      return false;
+    }
+    this.savedState.set(state);
+    return true;
+  }
+
+  /** Throws an AppError when the name is in use. */
+  async renameBuild(id: number, name: string): Promise<void> {
+    await this.api.renameBuild(id, name);
+    this.builds.set(await this.api.listBuilds());
+  }
+
+  async deleteBuild(id: number): Promise<void> {
+    try {
+      await this.api.deleteBuild(id);
+      this.builds.set(await this.api.listBuilds());
+    } catch (e) {
+      this.notice.set(toAppError(e).message);
+    }
+  }
+
+  /** Saves the open build as a new one. Throws an AppError when the name is in use. */
+  async saveBuildAs(name: string): Promise<void> {
+    const build = this.build();
+    if (!build) return;
+    const { level, ascendancy, className } = build;
+    const state = this.state();
+    const info = { name, level, class: ascendancy ?? className };
+    const id = await this.api.addBuild({ ...info, code: this.code, state });
+    this.buildId.set(id);
+    this.savedState.set(state);
+    this.builds.set(await this.api.listBuilds());
   }
 
   closeBuild(): void {
@@ -190,26 +290,31 @@ export class BuildStore {
     this.build.set(null);
     this.entries.set([]);
     this.gems.set([]);
-    this.save({ lastCode: null });
+    this.buildId.set(null);
+    this.lastFetch.set(null);
+    // A saved build may have brought its own league.
+    this.league.set(this.settings.league);
+    void this.keepSession(null);
   }
 
   setLeague(league: string): void {
     if (league === this.league()) return;
     this.reset(this.selectedIndex());
     this.league.set(league);
+    this.lastFetch.set(null);
     this.entries.update((all) => all.map((e) => ({ ...e, price: { status: 'none' } })));
-    this.save({ league });
+    this.saveSettings({ league });
   }
 
   /** Every price keeps its listings, so this needs no new search. */
   setPriceBasis(basis: PriceBasis): void {
     this.priceBasis.set(basis);
-    this.save({ priceBasis: basis });
+    this.saveSettings({ priceBasis: basis });
   }
 
   setSplit({ value, done }: { value: number; done: boolean }): void {
     this.split.set(value);
-    if (done) this.save({ splitPercent: value });
+    if (done) this.saveSettings({ splitPercent: value });
   }
 
   setIncluded(index: number, included: boolean): void {
@@ -278,6 +383,11 @@ export class BuildStore {
     return this.enqueue(this.unpriced(), false);
   }
 
+  /** Searches the included items again that already have a price. */
+  recheck(): Promise<void> {
+    return this.enqueue(this.priced(), true);
+  }
+
   stop(): void {
     this.dropQueue();
     void this.api.cancelPricing();
@@ -300,10 +410,10 @@ export class BuildStore {
     }
     this.notice.set(null);
     for (const index of indexes) {
-      const { status } = this.entries()[index].price;
-      if (status === 'queued' || status === 'pricing') continue;
+      const { price } = this.entries()[index];
+      if (price.status === 'queued' || price.status === 'pricing') continue;
       this.queue.push({ index, refresh });
-      this.setPrice(index, { status: 'queued' });
+      this.setPrice(index, { status: 'queued', price: knownPrice(price) });
     }
     if (!this.pricing()) await this.work();
   }
@@ -313,20 +423,28 @@ export class BuildStore {
     for (let next = this.queue.shift(); next; next = this.queue.shift()) {
       const { index, refresh } = next;
       const generation = this.generation;
-      const filters = this.entries()[index].filters;
+      const { filters, price: before } = this.entries()[index];
+      const old = knownPrice(before);
       const current = () =>
         generation === this.generation && this.entries()[index].filters === filters;
-      this.setPrice(index, { status: 'pricing' });
+      this.setPrice(index, { status: 'pricing', price: old });
       try {
-        const price = await this.api.priceItem(this.searchFor(index), refresh);
-        if (current()) this.setPrice(index, { status: 'done', price });
+        const { fetchedAt, ...price } = await this.api.priceItem(this.searchFor(index), refresh);
+        if (current()) {
+          this.setPrice(index, { status: 'done', price });
+          // A price from the cache may be older than the one before it.
+          this.lastFetch.update((last) => Math.max(last ?? 0, fetchedAt));
+        }
       } catch (e) {
         const error = toAppError(e);
         if (current()) {
-          this.setPrice(
-            index,
-            error.kind === 'cancelled' ? { status: 'none' } : { status: 'error', error },
-          );
+          if (old || error.kind === 'cancelled') this.setPrice(index, settled(old));
+          else this.setPrice(index, { status: 'error', error });
+          // The tile goes back to the old price, so nothing else would tell.
+          if (old && error.kind !== 'cancelled') {
+            const { name } = this.entries()[index].item;
+            this.notice.set(`${name} keeps its old price. ${describe(error)}`);
+          }
         }
         if (generation === this.generation && STOPS_QUEUE.includes(error.kind)) {
           this.dropQueue();
@@ -378,18 +496,45 @@ export class BuildStore {
     };
   }
 
-  private show(build: Build): void {
+  private async restoreSession(): Promise<void> {
+    const { lastCode } = this.settings;
+    const session = await this.api.getSession();
+    const code = session?.code ?? lastCode;
+    if (code) {
+      const build = await this.api.importBuild(code);
+      const id = session?.buildId ?? null;
+      const saved = id === null ? null : await this.api.getBuild(id);
+      this.show(build, code, id !== null && saved ? { ...saved, id } : null, session?.state);
+    }
+    if (lastCode) this.saveSettings({ lastCode: null });
+  }
+
+  /** Without a state of its own, the build opens as it was saved. */
+  private show(
+    build: Build,
+    code: string,
+    saved: { id: number; state: string } | null = null,
+    state = saved?.state ?? null,
+  ): void {
     this.reset();
+    const read = (from: string | null) => readState(build, from, initialFilters);
+    const { entries, gems, league, fetchedAt } = read(state);
+    this.code = code;
     this.build.set(build);
-    this.gems.set(build.lineageGems.map((gem) => ({ gem, included: false })));
-    this.entries.set(
-      build.items.map((item) => ({
-        item,
-        included: false,
-        filters: initialFilters(item),
-        price: { status: 'none' },
-      })),
-    );
+    this.buildId.set(saved?.id ?? null);
+    this.entries.set(entries);
+    this.gems.set(gems);
+    this.lastFetch.set(fetchedAt);
+    if (league) this.league.set(league);
+    // Read and written again, so that it compares equal even if an update changed the format.
+    this.savedState.set(writeState(read(saved?.state ?? null)));
+  }
+
+  private keepSession(session: Session | null): Promise<void> {
+    this.writing = this.writing
+      .then(() => this.api.saveSession(session))
+      .catch((e) => this.notice.set(toAppError(e).message));
+    return this.writing;
   }
 
   /** Drops running and queued searches, which belong to the previous build or league. */
@@ -401,7 +546,9 @@ export class BuildStore {
   }
 
   private dropQueue(): void {
-    for (const { index } of this.queue) this.setPrice(index, { status: 'none' });
+    for (const { index } of this.queue) {
+      this.setPrice(index, settled(knownPrice(this.entries()[index].price)));
+    }
     this.queue = [];
   }
 
@@ -413,22 +560,27 @@ export class BuildStore {
     this.entries.update((all) => all.map((e, i) => (i === index ? change(e) : e)));
   }
 
-  private save(change: Partial<Settings>): void {
+  private saveSettings(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change };
     this.api.saveSettings(this.settings).catch((e) => this.notice.set(toAppError(e).message));
   }
 }
 
+/** The state of an item that is no longer searched. */
+function settled(price: ItemPrice | null): PriceState {
+  return price ? { status: 'done', price } : { status: 'none' };
+}
+
 /** In Divine Orbs. Null as long as there is no price. */
-export function priceOf({ price }: Entry, basis: PriceBasis): number | null {
-  if (price.status !== 'done') return null;
-  return basis === 'median' ? price.price.medianDivine : (price.price.listings[0]?.divine ?? null);
+export function priceOf(entry: Entry, basis: PriceBasis): number | null {
+  const price = knownPrice(entry.price);
+  if (!price) return null;
+  return basis === 'median' ? price.medianDivine : (price.listings[0]?.divine ?? null);
 }
 
 /** How many mirrors the item is listed for. Null when the listings behind its price ask for anything else. */
-export function mirrorsOf({ price }: Entry, basis: PriceBasis): number | null {
-  if (price.status !== 'done') return null;
-  const { listings } = price.price;
+export function mirrorsOf(entry: Entry, basis: PriceBasis): number | null {
+  const listings = knownPrice(entry.price)?.listings ?? [];
   const middle = (listings.length - 1) / 2;
   // The median of an even number lies between two listings.
   const [low, high] = basis === 'median' ? [Math.floor(middle), Math.ceil(middle)] : [0, 0];

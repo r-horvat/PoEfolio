@@ -23,6 +23,9 @@
       }
     </div>
     <div class="header-actions">
+      @if (store.fetchedAt(); as at) {
+        <app-fetched [at]="at" />
+      }
       <select
         aria-label="League"
         [disabled]="!store.rates()"
@@ -42,7 +45,7 @@
           </option>
         }
       </select>
-      <button type="button" (click)="store.closeBuild()">Load another build</button>
+      <app-builds-menu />
     </div>
   </header>
   @if (store.notice(); as notice) {
@@ -62,19 +65,30 @@
   <app-summary />
   <app-tooltip />
 } @else if (store.ready()) {
-  <form class="import" (submit)="import($event, code.value)">
-    <h1>PoEfolio</h1>
-    <label for="code">Paste a Path of Building 2 code</label>
-    <textarea #code id="code" rows="8" spellcheck="false" autocomplete="off"></textarea>
-    @if (importError() ?? store.notice(); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
-    <button type="submit" class="primary" [disabled]="importing()">Load build</button>
+  <div class="import">
+    <h1><img src="logo.png" alt="PoEfolio" width="200" height="200" /></h1>
     <p class="muted">
       In Path of Building 2, open Import/Export Build, choose Generate, then Copy.
     </p>
+    <form (submit)="import($event, code.value)">
+      <textarea
+        #code
+        rows="4"
+        aria-label="Path of Building 2 code"
+        placeholder="Paste a Path of Building 2 code"
+        spellcheck="false"
+        autocomplete="off"
+      ></textarea>
+      @if (importError() ?? store.notice(); as message) {
+        <p class="error" role="alert">{{ message }}</p>
+      }
+      <button type="submit" class="primary" [disabled]="importing()">Load build</button>
+    </form>
+    @if (store.builds().length) {
+      <app-saved-builds [busy]="importing()" (opened)="open($event)" />
+    }
     <p class="muted legal">
       This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
     </p>
-  </form>
+  </div>
 }

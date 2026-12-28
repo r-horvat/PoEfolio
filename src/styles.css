@@ -92,6 +92,36 @@ input[type='checkbox'] {
   outline-offset: 1px;
 }
 
+dialog {
+  width: min(420px, 100% - 40px);
+  padding: 20px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+dialog[open] {
+  display: grid;
+  gap: 12px;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+dialog h2 {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+dialog .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .muted {
   color: var(--muted);
 }

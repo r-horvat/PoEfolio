@@ -19,6 +19,7 @@ describe('Summary', () => {
       rates: signal(null),
       pricing: signal(false),
       unpriced: signal([]),
+      priced: signal([]),
       waitingUntil: signal(null),
       usage: signal(null) as WritableSignal<{ at: number; usage: Usage } | null>,
     };
@@ -53,8 +54,8 @@ describe('Summary', () => {
   it('shows amounts with currency icons', () => {
     const { element } = show();
     const icons = [...element.querySelectorAll('img')].map((i) => i.alt);
-    expect(icons).toEqual(['Divine Orb', 'Exalted Orb', 'Divine Orb', 'Chaos Orb', 'Exalted Orb']);
-    expect(text(element.querySelector('.total')!)).toContain('1.5 about 450 2 items included');
+    expect(icons).toEqual(['Divine Orb', 'Chaos Orb', 'Divine Orb', 'Chaos Orb', 'Exalted Orb']);
+    expect(text(element.querySelector('.total')!)).toBe('Total cost: 1.5 = 30 2 items included');
   });
 
   it('shows a build in mirrors when it costs at least one', () => {
@@ -65,7 +66,7 @@ describe('Summary', () => {
       return text(copy);
     };
     expect(read('strong')).toBe('1.29 Mirror of Kalandra = 3,431 Divine Orb');
-    expect(read('.total')).not.toContain('about');
+    expect(read('.total')).not.toContain('Chaos');
     expect(read('.rates span')).toBe(
       '1 Mirror of Kalandra = 2,666 Divine Orb, 1 Divine Orb = 20.0 Chaos Orb = 300 Exalted Orb',
     );

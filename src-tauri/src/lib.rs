@@ -1,3 +1,4 @@
+mod builds;
 mod commands;
 mod data;
 mod db;
@@ -14,7 +15,7 @@ mod unique_mods;
 mod update;
 mod weapon;
 
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 
 use tauri::Manager;
 
@@ -47,6 +48,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = db::Db::open(&dir.join("app-cache.db"), commands::unix_now())?;
+            app.manage(Mutex::new(builds::Builds::open(&dir.join("builds.db"))?));
             app.manage(http.clone());
             app.manage(commands::AppState::new(http, db)?);
             Ok(())
@@ -59,6 +61,15 @@ pub fn run() {
             commands::price_item,
             commands::cancel_pricing,
             commands::open_in_browser,
+            commands::get_session,
+            commands::save_session,
+            commands::list_builds,
+            commands::get_build,
+            commands::add_build,
+            commands::update_build,
+            commands::rename_build,
+            commands::delete_build,
+            commands::region_format,
             update::install_update,
         ])
         .run(tauri::generate_context!())

@@ -236,8 +236,30 @@ export interface Rates {
 /** Which of the listings found for an item gives its price. */
 export type PriceBasis = 'minimum' | 'median';
 
+/** The open build with all changes, also those the user has not saved. */
+export interface Session {
+  /** The saved build it belongs to, if any. */
+  buildId: number | null;
+  code: string;
+  state: string;
+}
+
+/** A saved build in the list. */
+export interface BuildInfo {
+  id: number;
+  name: string;
+  level: number;
+  class: string;
+}
+
+export interface NewBuild extends Omit<BuildInfo, 'id'> {
+  code: string;
+  state: string;
+}
+
 export interface Settings {
   league: string | null;
+  /** The open build of version 1.0. Newer ones keep it in the session. */
   lastCode: string | null;
   /** Width of the equipment side in percent. */
   splitPercent: number;
@@ -277,5 +299,16 @@ export class Api {
     listen<number>('trade-wait', (event) => handler(event.payload));
   onTradeUsage = (handler: (usage: Usage) => void) =>
     listen<Usage>('trade-usage', (event) => handler(event.payload));
+  getSession = () => invoke<Session | null>('get_session');
+  saveSession = (session: Session | null) => invoke<void>('save_session', { session });
+  listBuilds = () => invoke<BuildInfo[]>('list_builds');
+  getBuild = (id: number) => invoke<{ code: string; state: string } | null>('get_build', { id });
+  /** Answers with the ID. Rejects a name that is in use. */
+  addBuild = (build: NewBuild) => invoke<number>('add_build', { build });
+  updateBuild = (id: number, state: string) => invoke<void>('update_build', { id, state });
+  /** Rejects a name that is in use. */
+  renameBuild = (id: number, name: string) => invoke<void>('rename_build', { id, name });
+  deleteBuild = (id: number) => invoke<void>('delete_build', { id });
+  regionFormat = () => invoke<string | null>('region_format');
   iconUrl = (icon: string) => convertFileSrc(icon, 'icon');
 }
