@@ -1,6 +1,6 @@
 @if (checkingForUpdate()) {
   <div class="update" role="status">
-    <h1>PoEfolio</h1>
+    <h1 class="logo"><img src="logo.png" alt="PoEfolio" width="200" height="200" /></h1>
     @if (update(); as u) {
       <label for="update">Updating to version {{ u.version }}</label>
       <progress id="update" max="100" [attr.value]="u.percent"></progress>
@@ -66,7 +66,7 @@
   <app-tooltip />
 } @else if (store.ready()) {
   <div class="import">
-    <h1><img src="logo.png" alt="PoEfolio" width="200" height="200" /></h1>
+    <h1 class="logo"><img src="logo.png" alt="PoEfolio" width="200" height="200" /></h1>
     <p class="muted">
       In Path of Building 2, open Import/Export Build, choose Generate, then Copy.
     </p>

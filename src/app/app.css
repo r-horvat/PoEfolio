@@ -63,6 +63,7 @@ aside {
   margin: auto;
   display: grid;
   gap: 12px;
+  text-align: center;
 }
 
 .update progress {
@@ -82,11 +83,11 @@ aside {
   margin: auto;
 }
 
-.import h1 {
+.logo {
   justify-self: center;
 }
 
-.import h1 img {
+.logo img {
   display: block;
 }
 
