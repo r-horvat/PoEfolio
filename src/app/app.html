@@ -26,25 +26,15 @@
       @if (store.fetchedAt(); as at) {
         <app-fetched [at]="at" />
       }
-      <select
-        aria-label="League"
-        [disabled]="!store.rates()"
-        (change)="store.setLeague($any($event.target).value)"
-      >
-        @for (name of leagueNames(); track name) {
-          <option [value]="name" [selected]="name === store.league()">{{ name }}</option>
-        }
-      </select>
-      <select
-        aria-label="Price of an item"
-        (change)="store.setPriceBasis($any($event.target).value)"
-      >
-        @for (basis of PRICE_BASES; track basis.value) {
-          <option [value]="basis.value" [selected]="basis.value === store.priceBasis()">
-            {{ basis.label }}
-          </option>
-        }
-      </select>
+      @if (build.loadouts.length > 1) {
+        <select aria-label="Loadout" (change)="store.setLoadout(+$any($event.target).value)">
+          @for (loadout of build.loadouts; track $index) {
+            <option [value]="$index" [selected]="$index === store.loadout()">
+              {{ loadout.name }}
+            </option>
+          }
+        </select>
+      }
       <app-builds-menu />
     </div>
   </header>
@@ -56,8 +46,14 @@
       <div class="equipment"><app-equipment /></div>
     </div>
     @if (store.selected(); as entry) {
-      <app-divider [value]="store.split()" (moved)="store.setSplit($event)" />
-      <aside class="scroll">
+      <app-divider
+        label="Resize the item panel"
+        [min]="30"
+        [max]="70"
+        [value]="store.split()"
+        (moved)="store.setSplit($event)"
+      />
+      <aside>
         <app-item-panel [entry]="entry" [index]="store.selectedIndex()!" />
       </aside>
     }

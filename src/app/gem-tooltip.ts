@@ -1,5 +1,6 @@
 import { Component, inject, input, linkedSignal } from '@angular/core';
-import { Api, LineageGem } from './api';
+import { Api } from './api';
+import { LinkedGem } from './build-store';
 import { CELL } from './item-tile';
 
 /** What the mouseover of a lineage gem shows. */
@@ -65,7 +66,7 @@ import { CELL } from './item-tile';
 export class GemTooltip {
   protected readonly api = inject(Api);
   protected readonly CELL = CELL;
-  readonly gem = input.required<LineageGem>();
+  readonly gem = input.required<LinkedGem>();
 
   protected readonly failed = linkedSignal({
     source: this.gem,

@@ -14,7 +14,7 @@ import {
 import { BuildStore } from './build-store';
 
 const item = (change: Partial<Item> = {}): Item => ({
-  slot: 'Ring 1',
+  key: '1/1',
   rarity: 'RARE',
   name: 'Test Hold',
   base: 'Gold Ring',
@@ -75,6 +75,12 @@ const item = (change: Partial<Item> = {}): Item => ({
   ...change,
 });
 
+/** Items by their slots, in one loadout. */
+const wearing = (slots: Record<string, Item>): Pick<Build, 'items' | 'loadouts'> => ({
+  items: Object.values(slots).map((it, i) => ({ ...it, key: `${i + 1}/1` })),
+  loadouts: [{ name: 'Default', slots: Object.keys(slots).map((slot, i) => [slot, i]), gems: [] }],
+});
+
 const price = (medianDivine: number | null): Price => ({
   medianDivine,
   listings: [],
@@ -93,14 +99,29 @@ class FakeApi {
     ascendancy: null,
     level: 90,
     unequipped: 0,
+    activeLoadout: 0,
     lineageGems: [
       { id: 'siege', name: "Vorana's Siege", icon: 'a', count: 2 },
       { id: 'call', name: "Atziri's Call", icon: 'b', count: 1 },
     ] as Build['lineageGems'],
     items: [
       item(),
-      item({ slot: 'Ring 2' }),
-      item({ slot: 'Belt', rarity: 'UNIQUE', name: 'Mageblood', base: 'Utility Belt' }),
+      item({ key: '1/2' }),
+      item({ key: '2/1', rarity: 'UNIQUE', name: 'Mageblood', base: 'Utility Belt' }),
+    ],
+    loadouts: [
+      {
+        name: 'Default',
+        slots: [
+          ['Ring 1', 0],
+          ['Ring 2', 1],
+          ['Belt', 2],
+        ],
+        gems: [
+          { gem: 0, count: 2, supports: null },
+          { gem: 1, count: 1, supports: null },
+        ],
+      },
     ],
   };
   saved: unknown[] = [];
@@ -128,6 +149,7 @@ class FakeApi {
     league: 'L',
     lastCode: this.lastCode,
     splitPercent: 45,
+    panelSplitPercent: 70,
     priceBasis: 'median' as PriceBasis,
     ratesMaxAgeMinutes: 60,
     pricesMaxAgeMinutes: 30,
@@ -287,6 +309,129 @@ describe('BuildStore', () => {
     expect(store.league()).toBe('HC');
   });
 
+  describe('with loadouts', () => {
+    /** The ring is in both, but in another slot. The belt is only in the first one, the last ring in the second. */
+    beforeEach(async () => {
+      api.build = {
+        ...api.build,
+        items: [item(), item({ key: '2/1', name: 'Belt' }), item({ key: '3/1', name: 'Late' })],
+        activeLoadout: 1,
+        loadouts: [
+          {
+            name: 'Early',
+            slots: [
+              ['Ring 1', 0],
+              ['Belt', 1],
+            ],
+            gems: [{ gem: 0, count: 1, supports: null }],
+          },
+          {
+            name: 'Late',
+            slots: [
+              ['Ring 2', 0],
+              ['Ring 1', 2],
+            ],
+            gems: [
+              { gem: 0, count: 2, supports: { name: 'Comet', icon: null } },
+              { gem: 1, count: 1, supports: null },
+            ],
+          },
+        ],
+      };
+      await store.import('code');
+    });
+
+    const included = () => store.entries().map((e) => e.included);
+
+    it('counts what they share once', async () => {
+      expect(store.loadout()).toBe(1);
+      store.setGemIncluded(0, true);
+      store.open(0);
+      await priceFirst(4, 1000);
+      store.setLoadout(0);
+      store.open(1);
+      expect(store.summary()).toEqual({ included: 4, priced: 3, total: 75 });
+      // Needs only one of the two gems.
+      expect(store.loadoutSummary()).toEqual({ included: 3, priced: 2, total: 39.5 });
+      store.setLoadout(1);
+      expect(store.loadoutSummary()).toEqual({ included: 3, priced: 3, total: 75 });
+      expect(store.shownGems()[0].gem).toMatchObject({ count: 2, supports: { name: 'Comet' } });
+    });
+
+    it('selects and deselects only the open one', () => {
+      store.setLoadout(0);
+      store.includeAll();
+      expect([included(), store.allIncluded()]).toEqual([[true, true, false], true]);
+      expect(store.gems().map((g) => g.included)).toEqual([true, false]);
+      store.setLoadout(1);
+      expect(store.allIncluded()).toBe(false);
+      store.excludeAll();
+      expect(included()).toEqual([false, true, false]);
+      expect(store.loadoutSummary().included).toBe(0);
+    });
+
+    it('searches the open one first, then the others', async () => {
+      store.setLoadout(0);
+      store.includeAll();
+      store.setLoadout(1);
+      store.includeAll();
+      expect(store.unpriced()).toEqual([0, 2, 1]);
+      const done = store.priceIncluded();
+      // Switching does not disturb the search.
+      store.setLoadout(0);
+      for (let i = 0; i < 3; i++) {
+        api.searches[i].resolve(price(1));
+        await settle();
+      }
+      await done;
+      expect(statuses()).toEqual(['done', 'done', 'done']);
+      expect(store.priced()).toEqual([0, 1, 2]);
+    });
+
+    it('keeps the panel open only for an item that the other one has too', () => {
+      store.open(0);
+      store.setLoadout(0);
+      expect(store.selectedIndex()).toBe(0);
+      store.open(1);
+      store.setLoadout(1);
+      expect(store.selectedIndex()).toBeNull();
+    });
+
+    it('reopens the last one, without a question to save it', async () => {
+      await store.saveBuildAs('Storm');
+      store.setLoadout(0);
+      expect(store.unsaved()).toBe(false);
+      const next = await restart();
+      expect([next.loadout(), next.unsaved()]).toEqual([0, false]);
+      await next.openBuild(1);
+      expect(next.loadout()).toBe(1);
+      await next.import('other');
+      expect(next.loadout()).toBe(1);
+    });
+
+    it('opens what version 1.0.1 saved for the active one', async () => {
+      store.open(2);
+      const done = store.priceOne(2);
+      api.searches[0].resolve({ ...price(4), fetchedAt: 1000 });
+      await done;
+      await settle();
+      const { loadout, ...state } = JSON.parse(api.session!.state);
+      const [ring, , late] = state.items;
+      delete ring.key;
+      delete late.key;
+      // The belt was not known then, and the slot of the late ring has another item in the other loadout.
+      state.items = [
+        { ...ring, slot: 'Ring 2' },
+        { ...late, slot: 'Ring 1' },
+      ];
+      api.session = { ...api.session!, state: JSON.stringify(state) };
+      const next = await restart();
+      expect([loadout, next.loadout()]).toEqual([1, 1]);
+      expect(next.entries().map((e) => e.included)).toEqual([false, false, true]);
+      expect(next.summary()).toEqual({ included: 1, priced: 1, total: 4 });
+    });
+  });
+
   it('renames and deletes saved builds', async () => {
     await store.saveBuildAs('Storm');
     await store.saveBuildAs('Bow');
@@ -372,17 +517,21 @@ describe('BuildStore', () => {
   it('selects the whole build except for flasks and charms that are not unique', async () => {
     api.build = {
       ...api.build,
-      items: [
-        item({ slot: 'Weapon 1 Swap' }),
-        item({ slot: 'Jewel 5', rarity: 'MAGIC' }),
-        item({ slot: 'Flask 1', rarity: 'MAGIC' }),
-        item({ slot: 'Flask 2', rarity: 'UNIQUE' }),
-        item({ slot: 'Charm 1', rarity: 'MAGIC' }),
-        item({ slot: 'Charm 2', rarity: 'NORMAL' }),
-        item({ slot: 'Charm 3', rarity: 'UNIQUE' }),
-        item({ slot: "Prospero's Coin 1", rarity: 'MAGIC' }),
-      ],
+      ...wearing({
+        'Weapon 1 Swap': item(),
+        'Jewel 5': item({ rarity: 'MAGIC' }),
+        'Flask 1': item({ rarity: 'MAGIC' }),
+        'Flask 2': item({ rarity: 'UNIQUE' }),
+        'Charm 1': item({ rarity: 'MAGIC' }),
+        'Charm 2': item({ rarity: 'NORMAL' }),
+        'Charm 3': item({ rarity: 'UNIQUE' }),
+        "Prospero's Coin 1": item({ rarity: 'MAGIC' }),
+      }),
     };
+    api.build.loadouts[0].gems = [
+      { gem: 0, count: 2, supports: null },
+      { gem: 1, count: 1, supports: null },
+    ];
     await store.import('other');
     // Ticked by hand, so it stays.
     store.setIncluded(4, true);
@@ -411,7 +560,7 @@ describe('BuildStore', () => {
 
   it('knows gem prices right away, and counts every copy', () => {
     expect(store.gems().some((g) => g.included)).toBe(false);
-    expect(store.gemPrices()).toEqual([71, null]);
+    expect(store.shownGems().map((g) => g.price)).toEqual([71, null]);
     expect(api.searches).toEqual([]);
 
     store.setGemIncluded(0, true);
@@ -430,12 +579,16 @@ describe('BuildStore', () => {
     expect(getRates).toHaveBeenCalledOnce();
   });
 
-  it('restores the separator and saves it once it is let go', () => {
-    expect(store.split()).toBe(45);
+  it('restores the separators and saves them once they are let go', () => {
+    expect([store.split(), store.panelSplit()]).toEqual([45, 70]);
     store.setSplit({ value: 50, done: false });
     expect([store.split(), api.saved.length]).toEqual([50, 0]);
     store.setSplit({ value: 52, done: true });
     expect(api.saved).toMatchObject([{ splitPercent: 52, league: 'L' }]);
+    store.setPanelSplit({ value: 30, done: false });
+    store.setPanelSplit({ value: 35, done: true });
+    expect(api.saved[1]).toMatchObject({ splitPercent: 52, panelSplitPercent: 35 });
+    expect([store.panelSplit(), api.saved.length]).toEqual([35, 2]);
   });
 
   it('switches between median and minimum prices without a new search', async () => {
@@ -496,7 +649,7 @@ describe('BuildStore', () => {
     ['accessory.ring', 40, null],
     ['accessory.amulet', 40, null],
   ])('%s with %s%% quality starts with a minimum of %s', async (tradeCategory, quality, min) => {
-    api.build = { ...api.build, items: [item({ tradeCategory, quality })] };
+    api.build = { ...api.build, ...wearing({ 'Ring 1': item({ tradeCategory, quality }) }) };
     await store.import('code');
     void store.priceOne(0);
     expect(api.searches[0].search.qualityMin).toBe(min);
@@ -507,7 +660,7 @@ describe('BuildStore', () => {
       { kind: 'armour' as const, value: 200, min: 180 },
       { kind: 'energyShield' as const, value: 100, min: 90 },
     ];
-    api.build = { ...api.build, items: [item({ defences })] };
+    api.build = { ...api.build, ...wearing({ 'Ring 1': item({ defences }) }) };
     await store.import('code');
     store.setTotal(0, 'defences', 0, { on: false });
     store.setTotal(0, 'defences', 1, { max: 150 });
@@ -520,7 +673,7 @@ describe('BuildStore', () => {
       { kind: 'totalDps' as const, value: 543, min: 489, selected: true },
       { kind: 'critChance' as const, value: 15, min: 13.5, selected: false },
     ];
-    api.build = { ...api.build, items: [item({ weaponStats })] };
+    api.build = { ...api.build, ...wearing({ 'Ring 1': item({ weaponStats }) }) };
     await store.import('code');
     void store.priceOne(0);
     expect(api.searches[0].search.weaponStats).toEqual([{ kind: 'totalDps', min: 489, max: null }]);
@@ -543,7 +696,7 @@ describe('BuildStore', () => {
         mods: [],
       },
     ];
-    api.build = { ...api.build, items: [item({ pseudo })] };
+    api.build = { ...api.build, ...wearing({ 'Ring 1': item({ pseudo }) }) };
     await store.import('code');
     void store.priceOne(0);
     const mod = { tradeId: 'explicit.life', min: 90, max: null, inverted: false };
@@ -583,7 +736,7 @@ describe('BuildStore', () => {
     ['armour.buckler', 2, true],
     ['armour.quiver', 2, false],
   ])('%s with %i sockets searches by sockets: %s', async (tradeCategory, sockets, on) => {
-    api.build = { ...api.build, items: [item({ tradeCategory, sockets })] };
+    api.build = { ...api.build, ...wearing({ 'Ring 1': item({ tradeCategory, sockets }) }) };
     await store.import('code');
     expect(store.entries()[0].filters.sockets).toEqual({ on, min: sockets, max: null });
   });

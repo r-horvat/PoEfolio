@@ -9,7 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Api } from './api';
-import { BuildStore } from './build-store';
+import { BuildStore, ShownGem } from './build-store';
 import { itemPrice } from './format';
 import { Hovered } from './hovered';
 import { CELL } from './item-tile';
@@ -26,7 +26,7 @@ import { CELL } from './item-tile';
       class="tile"
       [class.included]="entry().included"
       [attr.aria-label]="gem.name"
-      (click)="store.setGemIncluded(index(), !entry().included)"
+      (click)="store.setGemIncluded(entry().index, !entry().included)"
       (mouseenter)="hovered.current.set({ gem, tile })"
       (mouseleave)="hovered.leave(tile)"
     >
@@ -46,8 +46,8 @@ import { CELL } from './item-tile';
         <span class="count">×{{ gem.count }}</span>
       }
       @if (store.rates()) {
-        <span class="badge" [class.no-price]="price() === null">{{
-          price() === null ? 'no price' : itemPrice(price()!, store.leagueRates())
+        <span class="badge" [class.no-price]="entry().price === null">{{
+          entry().price === null ? 'no price' : itemPrice(entry().price!, store.leagueRates())
         }}</span>
       }
     </button>
@@ -56,7 +56,7 @@ import { CELL } from './item-tile';
       [checked]="entry().included"
       [attr.aria-label]="'Include ' + gem.name + ' in the total'"
       title="Include in the total"
-      (change)="store.setGemIncluded(index(), $any($event.target).checked)"
+      (change)="store.setGemIncluded(entry().index, $any($event.target).checked)"
     />
   `,
   styleUrl: './tile.css',
@@ -68,11 +68,8 @@ export class GemTile implements OnDestroy {
   private readonly tile = viewChild.required<ElementRef<Element>>('tile');
   protected readonly itemPrice = itemPrice;
   protected readonly CELL = CELL;
-  readonly index = input.required<number>();
+  readonly entry = input.required<ShownGem>();
 
-  protected readonly entry = computed(() => this.store.gems()[this.index()]);
-  /** Of all copies together. */
-  protected readonly price = computed(() => this.store.gemPrices()[this.index()]);
   private readonly icon = computed(() => this.entry().gem.icon);
   protected readonly iconFailed = linkedSignal({ source: this.icon, computation: () => false });
 

@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { Api, Build, Item, LineageGem, Price, PriceBasis } from './api';
+import { Api, Build, Item, Price, PriceBasis } from './api';
 import { BuildStore } from './build-store';
 import { ItemTile } from './item-tile';
 
 const item = (change: Partial<Item>) =>
   ({
-    slot: 'Weapon 1',
+    key: '1/1',
     rarity: 'RARE',
     icon: null,
     sockets: 0,
@@ -40,7 +40,13 @@ describe('ItemTile', () => {
 
   beforeEach(() => {
     const api: Partial<Api> = {
-      importBuild: async () => ({ items: build, lineageGems: [] as LineageGem[] }) as Build,
+      importBuild: async () =>
+        ({
+          items: build,
+          loadouts: [{ name: 'A', slots: build.map((_, i) => [`Ring ${i}`, i]), gems: [] }],
+          activeLoadout: 0,
+          lineageGems: [],
+        }) as Partial<Build> as Build,
       saveSettings: async () => undefined,
       getRates: async () => ({ fetchedAt: 1, leagues: [LEAGUE], warning: null }),
       iconUrl: (icon) => `data:,${icon}`,

@@ -1,5 +1,5 @@
-import { Component, computed, inject, signal } from '@angular/core';
-import { Api, PriceBasis, UpdateProgress, toAppError } from './api';
+import { Component, inject, signal } from '@angular/core';
+import { Api, UpdateProgress, toAppError } from './api';
 import { BuildStore } from './build-store';
 import { BuildsMenu } from './builds-menu';
 import { Divider } from './divider';
@@ -19,21 +19,10 @@ import { Tooltip } from './tooltip';
 export class App {
   private readonly api = inject(Api);
   protected readonly store = inject(BuildStore);
-  protected readonly PRICE_BASES: { value: PriceBasis; label: string }[] = [
-    { value: 'minimum', label: 'Minimum prices' },
-    { value: 'median', label: 'Median prices' },
-  ];
   protected readonly checkingForUpdate = signal(true);
   protected readonly update = signal<UpdateProgress | null>(null);
   protected readonly importing = signal(false);
   protected readonly importError = signal<string | null>(null);
-
-  /** Keeps the saved league selectable even when the feed no longer lists it. */
-  protected readonly leagueNames = computed(() => {
-    const names = this.store.rates()?.leagues.map((l) => l.name) ?? [];
-    const current = this.store.league();
-    return current && !names.includes(current) ? [current, ...names] : names;
-  });
 
   constructor() {
     void this.start();

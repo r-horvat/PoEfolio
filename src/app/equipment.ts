@@ -46,7 +46,11 @@ const WEAPON_SETS = [
         <button type="button" [disabled]="store.allIncluded()" (click)="store.includeAll()">
           Select all
         </button>
-        <button type="button" [disabled]="!store.summary().included" (click)="store.excludeAll()">
+        <button
+          type="button"
+          [disabled]="!store.loadoutSummary().included"
+          (click)="store.excludeAll()"
+        >
           Deselect all
         </button>
       </div>
@@ -70,10 +74,10 @@ const WEAPON_SETS = [
     @for (group of rows(); track group.title) {
       <h3>{{ group.title }}</h3>
       <div class="row">
-        @for (gem of group.gems; track gem.id) {
+        @for (entry of group.gems; track entry.index) {
           <figure>
-            <app-gem-tile [index]="$index" />
-            <figcaption [title]="gem.name">{{ gem.name }}</figcaption>
+            <app-gem-tile [entry]="entry" />
+            <figcaption [title]="entry.gem.name">{{ entry.gem.name }}</figcaption>
           </figure>
         }
         @for (index of group.indexes; track index) {
@@ -185,9 +189,7 @@ export class Equipment {
   protected readonly store = inject(BuildStore);
   protected readonly chosenSet = signal('I');
 
-  private readonly bySlot = computed(
-    () => new Map(this.store.entries().map((e, index) => [e.item.slot, index])),
-  );
+  private readonly bySlot = computed(() => new Map(this.store.slots()));
 
   /** Weapon sets with at least one item. The first set always shows, even when empty. */
   protected readonly weaponSets = computed(() =>
@@ -233,7 +235,7 @@ export class Equipment {
     });
     return [
       items('Jewels', isJewel),
-      { title: 'Lineage gems', indexes: [], gems: this.store.gems().map((g) => g.gem) },
+      { title: 'Lineage gems', indexes: [], gems: this.store.shownGems() },
       items("Prospero's Coins", isCoin),
       items('Other slots', (slot) => !isJewel(slot) && !isCoin(slot)),
     ].filter((group) => group.indexes.length || group.gems.length);

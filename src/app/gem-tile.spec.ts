@@ -7,10 +7,6 @@ import { GemTile } from './gem-tile';
 describe('GemTile', () => {
   function show(count: number, price: number | null, rates: object | null = {}) {
     const store = {
-      gems: signal([
-        { gem: { id: 'siege', name: "Vorana's Siege", icon: 'i', count }, included: false },
-      ]),
-      gemPrices: signal([price]),
       rates: signal(rates),
       leagueRates: signal(null),
       setGemIncluded: vi.fn(),
@@ -22,7 +18,8 @@ describe('GemTile', () => {
       ],
     });
     const fixture = TestBed.createComponent(GemTile);
-    fixture.componentRef.setInput('index', 0);
+    const gem = { id: 'siege', name: "Vorana's Siege", icon: 'i', count };
+    fixture.componentRef.setInput('entry', { index: 3, gem, included: false, price });
     fixture.detectChanges();
     return { store, element: fixture.nativeElement as HTMLElement };
   }
@@ -32,7 +29,7 @@ describe('GemTile', () => {
     expect(element.querySelector('.badge')!.textContent).toBe('35.6 div');
     expect(element.querySelector('.count')).toBeNull();
     element.querySelector('button')!.click();
-    expect(store.setGemIncluded).toHaveBeenCalledWith(0, true);
+    expect(store.setGemIncluded).toHaveBeenCalledWith(3, true);
   });
 
   it('shows how many copies the price is for', () => {

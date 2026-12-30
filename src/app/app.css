@@ -24,6 +24,10 @@ h1 {
   gap: 12px;
 }
 
+.header-actions select {
+  max-width: 320px;
+}
+
 .notice {
   padding: 8px 20px;
   background: color-mix(in srgb, var(--danger) 18%, var(--bg));

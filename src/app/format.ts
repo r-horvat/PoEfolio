@@ -37,14 +37,6 @@ export function itemPrice(value: number, rates: League | null): string {
   return (value < 1 && exalted(value, rates?.exaltedPerDivine)) || divine(value);
 }
 
-export function age(unixSeconds: number, now = Date.now()): string {
-  const minutes = Math.floor((now / 1000 - unixSeconds) / 60);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} days ago`;
-}
-
 /** Age of an ISO date in its largest full unit, e.g. "1 hour" or "2 days". Empty when there is no date. */
 export function timeSince(isoDate: string | null, now = Date.now()): string {
   const minutes = Math.floor((now - Date.parse(isoDate ?? '')) / 60_000);

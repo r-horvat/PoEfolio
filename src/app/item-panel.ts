@@ -8,9 +8,11 @@ import {
   ModFilter,
   canHaveQuality,
   describe,
-  priceOf,
+  hasNoDemands,
+  priceText,
 } from './build-store';
-import { categoryName, divine, exalted, timeSince } from './format';
+import { Divider } from './divider';
+import { categoryName, timeSince } from './format';
 
 const TAGS: Partial<Record<ModKind, string>> = {
   desecrated: 'Desecrated',
@@ -47,7 +49,7 @@ interface TotalRow {
 
 @Component({
   selector: 'app-item-panel',
-  imports: [NgTemplateOutlet],
+  imports: [Divider, NgTemplateOutlet],
   templateUrl: './item-panel.html',
   styleUrl: './item-panel.css',
 })
@@ -80,7 +82,6 @@ export class ItemPanel {
     { key: 'fractured', label: 'Fractured' },
     { key: 'desecrated', label: 'Desecrated' },
   ] as const;
-  protected readonly divine = divine;
   protected readonly timeSince = timeSince;
   protected readonly describe = describe;
 
@@ -193,12 +194,11 @@ export class ItemPanel {
     this.store.setFilters(this.index(), { [key]: choice });
   }
 
-  protected readonly price = computed(() => priceOf(this.entry(), this.store.priceBasis()));
+  protected readonly price = computed(() =>
+    priceText(this.entry(), this.store.priceBasis(), this.store.leagueRates()),
+  );
 
-  protected inExalted(value: number): string {
-    const amount = exalted(value, this.store.leagueRates()?.exaltedPerDivine);
-    return amount ? `about ${amount}` : '';
-  }
+  protected readonly isClear = computed(() => hasNoDemands(this.entry().filters));
 
   protected skippedText(skipped: Price['skipped']): string {
     return skipped

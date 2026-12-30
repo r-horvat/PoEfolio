@@ -10,13 +10,17 @@ interface SavedState {
   league: string | null;
   /** When the last price was fetched, in Unix seconds. */
   fetchedAt: number | null;
+  /** The loadout that was open. Builds saved by version 1.0.1 have none. */
+  loadout?: number;
   /** The included lineage gems. */
   gems: string[];
   items: SavedItem[];
 }
 
 interface SavedItem {
-  slot: string;
+  key?: string;
+  /** Version 1.0.1 had this instead of the key. It only knew the active loadout. */
+  slot?: string;
   search: number;
   included: boolean;
   filters: Filters;
@@ -28,6 +32,7 @@ export interface Contents {
   gems: GemEntry[];
   league: string | null;
   fetchedAt: number | null;
+  loadout: number;
 }
 
 /** Also the old price of an item that is searched again. */
@@ -35,14 +40,15 @@ export function knownPrice(state: PriceState): ItemPrice | null {
   return ('price' in state && state.price) || null;
 }
 
-export function writeState({ entries, gems, league, fetchedAt }: Contents): string {
+export function writeState({ entries, gems, league, fetchedAt, loadout }: Contents): string {
   const priced = entries.some((e) => knownPrice(e.price));
   const state: SavedState = {
     league: priced ? league : null,
     fetchedAt: priced ? fetchedAt : null,
+    loadout,
     gems: gems.filter((g) => g.included).map((g) => g.gem.id),
     items: entries.map(({ item, included, filters, price }) => ({
-      slot: item.slot,
+      key: item.key,
       search: searchKey(item),
       included,
       filters,
@@ -59,8 +65,12 @@ export function readState(
   initialFilters: (item: Item) => Filters,
 ): Contents {
   const saved: SavedState | null = state === null ? null : JSON.parse(state);
-  const entries = build.items.map((item): Entry => {
-    const old = saved?.items.find((s) => s.slot === item.slot);
+  const { loadouts, activeLoadout } = build;
+  const slots = new Map(loadouts[activeLoadout].slots);
+  const entries = build.items.map((item, index): Entry => {
+    const old = saved?.items.find((s) =>
+      s.slot === undefined ? s.key === item.key : slots.get(s.slot) === index,
+    );
     // After an update the app may read the item differently. Its old filters and price would then be wrong.
     const usable = old?.search === searchKey(item) ? old : undefined;
     return {
@@ -75,6 +85,7 @@ export function readState(
     gems: build.lineageGems.map((gem) => ({ gem, included: !!saved?.gems.includes(gem.id) })),
     league: saved?.league ?? null,
     fetchedAt: saved?.fetchedAt ?? null,
+    loadout: loadouts[saved?.loadout ?? -1] ? saved!.loadout! : activeLoadout,
   };
 }
 

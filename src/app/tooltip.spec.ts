@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { Api, Item, LineageGem, TooltipLine } from './api';
+import { Api, Item, TooltipLine } from './api';
+import { LinkedGem } from './build-store';
 import { Hovered } from './hovered';
 import { Tooltip } from './tooltip';
 
@@ -52,7 +53,7 @@ const DAGGER = {
   },
 } as unknown as Item;
 
-const SIEGE: LineageGem = {
+const SIEGE: LinkedGem = {
   id: 'siege',
   name: "Vorana's Siege",
   icon: 'siege.png',
@@ -67,7 +68,7 @@ const SIEGE: LineageGem = {
 };
 
 describe('Tooltip', () => {
-  async function show(shown: { item: Item } | { gem: LineageGem }) {
+  async function show(shown: { item: Item } | { gem: LinkedGem }) {
     TestBed.configureTestingModule({
       providers: [{ provide: Api, useValue: { iconUrl: (icon: string) => icon } }],
     });

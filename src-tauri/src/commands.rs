@@ -58,6 +58,8 @@ pub struct Settings {
     pub last_code: Option<String>,
     /// Width of the equipment side in percent.
     pub split_percent: f64,
+    /// Height of the search filters in the item panel in percent.
+    pub panel_split_percent: f64,
     pub price_basis: PriceBasis,
     pub rates_max_age_minutes: u64,
     pub prices_max_age_minutes: u64,
@@ -69,6 +71,7 @@ impl Default for Settings {
             league: None,
             last_code: None,
             split_percent: 60.0,
+            panel_split_percent: 60.0,
             price_basis: PriceBasis::default(),
             rates_max_age_minutes: 60,
             prices_max_age_minutes: 30,
@@ -80,6 +83,7 @@ impl Settings {
     /// The file can be edited by hand, so its numbers are not trusted.
     fn checked(mut self) -> Self {
         self.split_percent = self.split_percent.clamp(30.0, 70.0);
+        self.panel_split_percent = self.panel_split_percent.clamp(20.0, 85.0);
         self.rates_max_age_minutes = self.rates_max_age_minutes.clamp(10, 24 * 60);
         self.prices_max_age_minutes = self.prices_max_age_minutes.clamp(5, 24 * 60);
         self

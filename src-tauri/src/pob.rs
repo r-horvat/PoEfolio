@@ -1,7 +1,10 @@
 //! Path of Building 2 export codes: URL-safe base64 of zlib-compressed XML.
 //! Codes are pasted by the user and may come from strangers, so they are treated as untrusted.
 
-use std::io::Read;
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+};
 
 use base64::{
     Engine,
@@ -28,12 +31,23 @@ pub struct PobBuild {
     pub class_name: String,
     pub ascendancy: Option<String>,
     pub level: u32,
-    /// Equipped items and socketed jewels, in slot order.
-    pub equipped: Vec<(String, PobItem)>,
-    /// Items stored in the code but not used by the active set.
+    /// Every item that has to be bought, with a key that stays the same for a code. Loadouts share their items, but an
+    /// item that one loadout uses in two slots is needed twice.
+    pub items: Vec<(String, PobItem)>,
+    /// At least one.
+    pub loadouts: Vec<PobLoadout>,
+    pub active_loadout: usize,
+    /// Items stored in the code but not used by any loadout.
     pub unequipped: usize,
-    /// Game IDs of the skill and support gems in all skill sets, by the group they are linked in.
-    /// The active skill set comes first.
+}
+
+/// One of the setups of a build that PoB2 can switch between.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PobLoadout {
+    pub name: String,
+    /// Equipped items and socketed jewels in slot order, as positions in the build's items.
+    pub slots: Vec<(String, usize)>,
+    /// Game IDs of the skill and support gems, by the group they are linked in.
     pub gem_groups: Vec<Vec<String>>,
 }
 
@@ -141,73 +155,44 @@ pub fn parse_xml(xml: &str) -> Result<PobBuild> {
     let build = child(root, "Build").ok_or_else(|| AppError::input("The build has no character data"))?;
     let items_node = child(root, "Items").ok_or_else(|| AppError::input("The build has no items"))?;
 
-    let items: Vec<PobItem> = children(items_node, "Item")
-        .filter_map(|n| {
-            let id = attr_u32(n, "id")?;
-            let text: String = n
-                .children()
-                .filter(Node::is_text)
-                .filter_map(|t| t.text())
-                .collect::<Vec<_>>()
-                .join("\n");
-            parse_item(id, &text)
-        })
-        .collect();
-
-    let mut slots: Vec<(String, u32)> = Vec::new();
-    let active_set = items_node.attribute("activeItemSet");
-    let item_set = children(items_node, "ItemSet")
-        .find(|s| s.attribute("id") == active_set)
-        .or_else(|| child(items_node, "ItemSet"));
-    if let Some(set) = item_set {
-        for slot in children(set, "Slot") {
-            if let (Some(name), Some(id)) = (slot.attribute("name"), attr_u32(slot, "itemId")) {
-                slots.push((name.to_owned(), id));
-            }
+    let stored = StoredItems::read(items_node);
+    let (sources, active_loadout) = loadouts(root, items_node);
+    let mut items: Vec<(String, PobItem)> = Vec::new();
+    let mut positions = HashMap::new();
+    let mut used = HashSet::new();
+    let mut loadouts: Vec<PobLoadout> = Vec::new();
+    for source in sources {
+        let mut copies: HashMap<u32, u32> = HashMap::new();
+        let mut slots = Vec::new();
+        for (slot, id) in source.slots() {
+            let Some(item) = stored.get(id) else { continue };
+            used.insert(id);
+            let copy = copies.entry(item.id).or_default();
+            *copy += 1;
+            let position = *positions.entry((item.id, *copy)).or_insert_with(|| {
+                items.push((format!("{}/{copy}", item.id), item.clone()));
+                items.len() - 1
+            });
+            slots.push((slot, position));
         }
+        loadouts.push(PobLoadout {
+            gem_groups: gem_groups(root, source.skills),
+            name: source.name,
+            slots,
+        });
     }
-    if let Some(tree) = child(root, "Tree") {
-        let active = attr_u32(tree, "activeSpec").unwrap_or(1).max(1) as usize;
-        let spec = children(tree, "Spec").nth(active - 1).or_else(|| child(tree, "Spec"));
-        if let Some(sockets) = spec.and_then(|s| child(s, "Sockets")) {
-            for socket in children(sockets, "Socket") {
-                if let (Some(node), Some(id)) = (socket.attribute("nodeId"), attr_u32(socket, "itemId")) {
-                    slots.push((format!("Jewel {node}"), id));
-                }
-            }
-        }
-    }
-
-    let equipped: Vec<(String, PobItem)> = slots
-        .into_iter()
-        .filter(|(_, id)| *id != 0)
-        .filter_map(|(slot, id)| items.iter().find(|i| i.id == id).map(|i| (slot, i.clone())))
-        .collect();
-    if equipped.is_empty() {
+    if items.is_empty() {
         return Err(AppError::input("The build has no equipped items"));
     }
-    let unequipped = items
-        .iter()
-        .filter(|i| !equipped.iter().any(|(_, e)| e.id == i.id))
-        .count();
+    let unequipped = stored.numbers.keys().filter(|id| !used.contains(id)).count();
 
-    let skills = child(root, "Skills");
-    let active_set = skills.and_then(|s| s.attribute("activeSkillSet"));
-    let mut groups: Vec<Node> = skills
-        .iter()
-        .flat_map(Node::descendants)
-        .filter(|n| n.has_tag_name("Skill"))
-        .collect();
-    groups.sort_by_key(|group| group.parent().and_then(|set| set.attribute("id")) != active_set);
-    let gem_groups = groups
-        .into_iter()
-        .map(|group| {
-            children(group, "Gem")
-                .filter_map(|gem| gem.attribute("gemId"))
-                .map(str::to_owned)
-                .collect()
-        })
-        .collect();
+    // Trees often differ only in their passives, which cost nothing.
+    let same = |l: &PobLoadout| (&l.slots, &l.gem_groups) == (&loadouts[0].slots, &loadouts[0].gem_groups);
+    let (loadouts, active_loadout) = if loadouts.iter().all(same) {
+        (vec![loadouts.swap_remove(active_loadout)], 0)
+    } else {
+        (loadouts, active_loadout)
+    };
 
     Ok(PobBuild {
         class_name: build.attribute("className").unwrap_or("Unknown class").to_owned(),
@@ -216,10 +201,197 @@ pub fn parse_xml(xml: &str) -> Result<PobBuild> {
             .filter(|a| !a.is_empty() && *a != "None")
             .map(str::to_owned),
         level: attr_u32(build, "level").unwrap_or(0),
-        equipped,
+        items,
+        loadouts,
+        active_loadout,
         unequipped,
-        gem_groups,
     })
+}
+
+/// The items in a code by their number, which the slots refer to.
+struct StoredItems {
+    items: HashMap<u32, PobItem>,
+    /// The number of the first item with the same text. The same item may have been pasted once per loadout.
+    numbers: HashMap<u32, u32>,
+}
+
+impl StoredItems {
+    fn read(items_node: Node) -> Self {
+        let mut texts: HashMap<String, u32> = HashMap::new();
+        let mut stored = Self {
+            items: HashMap::new(),
+            numbers: HashMap::new(),
+        };
+        for node in children(items_node, "Item") {
+            let text = node
+                .children()
+                .filter(Node::is_text)
+                .filter_map(|t| t.text())
+                .flat_map(str::lines)
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let Some(id) = attr_u32(node, "id") else { continue };
+            let Some(item) = parse_item(id, &text) else { continue };
+            let first = *texts.entry(text).or_insert(id);
+            stored.numbers.entry(id).or_insert(first);
+            stored.items.entry(id).or_insert(item);
+        }
+        stored
+    }
+
+    fn get(&self, id: u32) -> Option<&PobItem> {
+        self.items.get(self.numbers.get(&id)?)
+    }
+}
+
+/// Where the contents of a loadout are in the code.
+struct Source<'a, 'i> {
+    name: String,
+    tree: Option<Node<'a, 'i>>,
+    items: Option<Node<'a, 'i>>,
+    /// All skill sets if there is no certain one.
+    skills: Option<Node<'a, 'i>>,
+}
+
+impl Source<'_, '_> {
+    /// The items of the set and the jewels of the tree, by their number.
+    fn slots(&self) -> Vec<(String, u32)> {
+        let items = self.items.iter().flat_map(|set| children(*set, "Slot"));
+        let items = items.filter_map(|slot| Some((slot.attribute("name")?.to_owned(), attr_u32(slot, "itemId")?)));
+        let sockets = self.tree.and_then(|tree| child(tree, "Sockets"));
+        let jewels = sockets.iter().flat_map(|sockets| children(*sockets, "Socket"));
+        let jewels = jewels.filter_map(|socket| {
+            let node = socket.attribute("nodeId")?;
+            Some((format!("Jewel {node}"), attr_u32(socket, "itemId")?))
+        });
+        items.chain(jewels).filter(|(_, id)| *id != 0).collect()
+    }
+}
+
+/// All loadouts, at least one, and which of them is active. PoB2 does not store them: a loadout is a tree with the sets
+/// of the same title, or with the same tag in the title, such as "{1}".
+fn loadouts<'a, 'i>(root: Node<'a, 'i>, items_node: Node<'a, 'i>) -> (Vec<Source<'a, 'i>>, usize) {
+    let sets = |parent: Option<Node<'a, 'i>>, name: &'static str| -> Vec<Node<'a, 'i>> {
+        parent.map_or_else(Vec::new, |p| children(p, name).collect())
+    };
+    let tree = child(root, "Tree");
+    let trees = sets(tree, "Spec");
+    let item_sets = sets(Some(items_node), "ItemSet");
+    let skill_sets = sets(child(root, "Skills"), "SkillSet");
+    let config_sets = sets(child(root, "Config"), "ConfigSet");
+
+    let active_tree = tree.and_then(|t| attr_u32(t, "activeSpec")).unwrap_or(1).max(1) as usize;
+    let active_tree = trees.get(active_tree - 1).or(trees.first()).copied();
+    let active_items = items_node.attribute("activeItemSet");
+    let active_items = item_sets.iter().find(|s| s.attribute("id") == active_items);
+    let active_items = active_items.or(item_sets.first()).copied();
+
+    let mut sources = Vec::new();
+    for tree in &trees {
+        let title = title(*tree);
+        let mut tags: Vec<Option<&str>> = tags(title).map(Some).collect();
+        if tags.is_empty() {
+            tags.push(None);
+        }
+        for tag in tags {
+            let linked = |sets| linked(sets, title, tag);
+            if let (Some(items), Some(skills), Some(_)) =
+                (linked(&item_sets), linked(&skill_sets), linked(&config_sets))
+            {
+                sources.push(Source {
+                    name: tag.map_or_else(
+                        || title.to_owned(),
+                        |tag| format!("{} {{{tag}}}", title.split('{').next().unwrap_or_default().trim()),
+                    ),
+                    tree: Some(*tree),
+                    items,
+                    skills,
+                });
+            }
+        }
+    }
+    // Without loadouts, or when the active items are in none of them, every item set counts as one.
+    if sources.len() < 2 || !sources.iter().any(|s| s.items == active_items) {
+        sources = item_sets
+            .iter()
+            .map(|set| {
+                let same_title = trees.iter().find(|t| title(**t) == title(*set)).copied();
+                let is_active = Some(*set) == active_items;
+                Source {
+                    name: title(*set).to_owned(),
+                    tree: same_title.filter(|_| !is_active).or(active_tree),
+                    items: Some(*set),
+                    skills: None,
+                }
+            })
+            .collect();
+    }
+    if sources.is_empty() {
+        sources.push(Source {
+            name: "Default".to_owned(),
+            tree: active_tree,
+            items: None,
+            skills: None,
+        });
+    }
+    let active = sources
+        .iter()
+        .position(|s| (s.items, s.tree) == (active_items, active_tree))
+        .or_else(|| sources.iter().position(|s| s.items == active_items))
+        .unwrap_or(0);
+    (sources, active)
+}
+
+/// The set that belongs to a tree, or nothing if there is none. A set without alternatives belongs to every tree, and so
+/// does a missing one.
+fn linked<'a, 'i>(sets: &[Node<'a, 'i>], tree_title: &str, tag: Option<&str>) -> Option<Option<Node<'a, 'i>>> {
+    if sets.len() < 2 {
+        return Some(sets.first().copied());
+    }
+    let found = match tag {
+        Some(tag) => sets.iter().rev().find(|s| tags(title(**s)).any(|t| t == tag)),
+        None => sets.iter().find(|s| title(**s) == tree_title),
+    };
+    found.map(|set| Some(*set))
+}
+
+fn title<'a>(set: Node<'a, '_>) -> &'a str {
+    set.attribute("title").filter(|t| !t.is_empty()).unwrap_or("Default")
+}
+
+/// "1" and "2" for the title "Early {1,2}".
+fn tags(title: &str) -> impl Iterator<Item = &str> {
+    let inside = title.split_once('{').and_then(|(_, rest)| rest.split_once('}'));
+    inside
+        .map(|(inside, _)| inside)
+        .filter(|inside| inside.chars().all(|c| c.is_ascii_alphanumeric() || c == ','))
+        .unwrap_or_default()
+        .split(',')
+        .filter(|tag| !tag.is_empty())
+}
+
+/// The linked gems of one skill set, or of all of them with the active one first.
+fn gem_groups(root: Node, set: Option<Node>) -> Vec<Vec<String>> {
+    let skills = child(root, "Skills");
+    let active_set = skills.and_then(|s| s.attribute("activeSkillSet"));
+    let mut groups: Vec<Node> = set
+        .or(skills)
+        .iter()
+        .flat_map(Node::descendants)
+        .filter(|n| n.has_tag_name("Skill"))
+        .collect();
+    groups.sort_by_key(|group| group.parent().and_then(|set| set.attribute("id")) != active_set);
+    groups
+        .into_iter()
+        .map(|group| {
+            children(group, "Gem")
+                .filter_map(|gem| gem.attribute("gemId"))
+                .map(str::to_owned)
+                .collect()
+        })
+        .collect()
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
@@ -434,23 +606,129 @@ Implicits: 0
 </PathOfBuilding2>"#;
 
     #[test]
-    fn imports_active_item_set() {
+    fn reads_every_item_set() {
         let b = import(&encode(SAMPLE)).unwrap();
         assert_eq!(
             (b.class_name.as_str(), b.ascendancy.as_deref(), b.level),
             ("Monk", Some("Invoker"), 91)
         );
         assert_eq!(
-            b.equipped.iter().map(|(s, i)| (s.as_str(), i.id)).collect::<Vec<_>>(),
-            [("Ring 1", 1), ("Belt", 2)]
+            worn(&b),
+            [
+                ("Default", vec![("Belt", "3/1")]),
+                ("Default", vec![("Ring 1", "1/1"), ("Belt", "2/1")]),
+            ]
         );
-        assert_eq!(b.unequipped, 1);
+        assert_eq!((b.active_loadout, b.unequipped), (1, 0));
+    }
+
+    /// The items of every loadout by their key.
+    fn worn(build: &PobBuild) -> Vec<(&str, Vec<(&str, &str)>)> {
+        let slots = build.loadouts.iter().map(|l| {
+            let keys = l
+                .slots
+                .iter()
+                .map(|(slot, at)| (slot.as_str(), build.items[*at].0.as_str()));
+            (l.name.as_str(), keys.collect())
+        });
+        slots.collect()
+    }
+
+    /// Items 1 to 3, where 3 has the same text as 2, and whatever else a test needs.
+    fn with_sets(sets: &str, rest: &str) -> PobBuild {
+        let item = |id: u32, name: &str| format!("<Item id=\"{id}\">Rarity: UNIQUE\n{name}\nGold Ring</Item>");
+        parse_xml(&format!(
+            r#"<PathOfBuilding2><Build/><Items activeItemSet="2">{}{}{}{sets}</Items>{rest}</PathOfBuilding2>"#,
+            item(1, "A"),
+            item(2, "B"),
+            item(3, "B"),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn loadouts_share_their_items() {
+        let b = with_sets(
+            r#"<ItemSet id="1" title="Early"><Slot name="Ring 1" itemId="1"/><Slot name="Ring 2" itemId="1"/></ItemSet>
+            <ItemSet id="2" title="Late"><Slot name="Ring 1" itemId="2"/><Slot name="Ring 2" itemId="1"/></ItemSet>
+            <ItemSet id="3" title="Unused"><Slot name="Belt" itemId="1"/></ItemSet>"#,
+            r#"<Tree activeSpec="2">
+                <Spec title="Early"><Sockets><Socket nodeId="5" itemId="3"/></Sockets></Spec><Spec title="Late"/>
+                <Spec title="No items"/>
+            </Tree>
+            <Skills activeSkillSet="2">
+                <SkillSet id="1" title="Early"><Skill><Gem gemId="x"/></Skill></SkillSet>
+                <SkillSet id="2" title="Late"><Skill><Gem gemId="y"/></Skill></SkillSet>
+            </Skills>"#,
+        );
+        assert_eq!(
+            worn(&b),
+            [
+                // The same ring twice has to be bought twice.
+                ("Early", vec![("Ring 1", "1/1"), ("Ring 2", "1/2"), ("Jewel 5", "2/1")]),
+                ("Late", vec![("Ring 1", "2/1"), ("Ring 2", "1/1")]),
+            ]
+        );
+        assert_eq!((b.items.len(), b.active_loadout, b.unequipped), (3, 1, 0));
+        assert_eq!(b.loadouts[0].gem_groups, [["x"]]);
+        assert_eq!(b.loadouts[1].gem_groups, [["y"]]);
+    }
+
+    #[test]
+    fn links_loadouts_by_tag() {
+        let b = with_sets(
+            r#"<ItemSet id="1" title="Cheap {a,b}"><Slot name="Belt" itemId="1"/></ItemSet>
+            <ItemSet id="2" title="{c}"><Slot name="Belt" itemId="2"/></ItemSet>"#,
+            r#"<Tree activeSpec="3"><Spec title="Levels {a}"/><Spec title="Maps {b,c}"/></Tree>"#,
+        );
+        assert_eq!(
+            worn(&b),
+            [
+                ("Levels {a}", vec![("Belt", "1/1")]),
+                ("Maps {b}", vec![("Belt", "1/1")]),
+                ("Maps {c}", vec![("Belt", "2/1")]),
+            ]
+        );
+        assert_eq!(b.active_loadout, 2);
+    }
+
+    #[test]
+    fn shows_item_sets_that_belong_to_no_loadout() {
+        let sets = r#"<ItemSet id="1" title="Early"><Slot name="Belt" itemId="1"/></ItemSet>
+            <ItemSet id="2" title="Tests"><Slot name="Belt" itemId="2"/></ItemSet>
+            <ItemSet id="3" title="Late"><Slot name="Belt" itemId="2"/></ItemSet>"#;
+        let skills = r#"<Skills activeSkillSet="2"><SkillSet id="1"><Skill><Gem gemId="x"/></Skill></SkillSet>
+            <SkillSet id="2"><Skill><Gem gemId="y"/></Skill></SkillSet></Skills>"#;
+        let b = with_sets(
+            sets,
+            &format!(r#"<Tree activeSpec="1"><Spec title="Early"/><Spec title="Late"/></Tree>{skills}"#),
+        );
+        let names: Vec<_> = b.loadouts.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!((names, b.active_loadout), (vec!["Early", "Tests", "Late"], 1));
+        // No skill set belongs to them for certain, so all count, the active one first.
+        assert_eq!(b.loadouts[0].gem_groups, [["y"], ["x"]]);
+    }
+
+    #[test]
+    fn trees_with_the_same_items_are_one_loadout() {
+        let set = r#"<ItemSet id="2"><Slot name="Belt" itemId="1"/></ItemSet>"#;
+        let tree = |jewel: u32| {
+            format!(
+                r#"<Tree activeSpec="2"><Spec title="Level 50"/><Spec title="Level 90">
+                <Sockets><Socket nodeId="5" itemId="{jewel}"/></Sockets></Spec></Tree>"#
+            )
+        };
+        let b = with_sets(set, &tree(0));
+        assert_eq!(worn(&b), [("Level 90", vec![("Belt", "1/1")])]);
+        assert_eq!((b.active_loadout, b.unequipped), (0, 2));
+        let b = with_sets(set, &tree(2));
+        assert_eq!((b.loadouts.len(), b.active_loadout), (2, 1));
     }
 
     #[test]
     fn reads_item_details() {
         let b = import(&encode(SAMPLE)).unwrap();
-        let belt = &b.equipped[1].1;
+        let (_, belt) = b.items.iter().find(|(key, _)| key == "2/1").unwrap();
         assert_eq!(
             (belt.name.as_str(), belt.base.as_deref()),
             ("Coward's Legacy", Some("Mail Belt"))

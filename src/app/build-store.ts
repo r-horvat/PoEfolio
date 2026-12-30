@@ -4,7 +4,9 @@ import {
   AppError,
   Build,
   BuildInfo,
+  GemUse,
   Item,
+  League,
   LineageGem,
   Rates,
   Search,
@@ -14,7 +16,8 @@ import {
   Usage,
   toAppError,
 } from './api';
-import { ItemPrice, knownPrice, readState, writeState } from './build-state';
+import { Contents, ItemPrice, knownPrice, readState, writeState } from './build-state';
+import { itemPrice } from './format';
 
 export type Choice = 'any' | 'yes' | 'no';
 
@@ -66,10 +69,30 @@ export interface GemEntry {
   included: boolean;
 }
 
+/** A gem as the open loadout uses it. */
+export interface ShownGem extends GemEntry {
+  /** Its count is how often this loadout uses it. */
+  gem: LinkedGem;
+  /** Position in the gems of the build. */
+  index: number;
+  /** Of all copies in this loadout together. */
+  price: number | null;
+}
+
+export type LinkedGem = LineageGem & Pick<GemUse, 'supports'>;
+
+/** What the included part of a list costs. */
+export interface Cost {
+  included: number;
+  priced: number;
+  total: number;
+}
+
 const DEFAULT_SETTINGS: Settings = {
   league: null,
   lastCode: null,
   splitPercent: 60,
+  panelSplitPercent: 60,
   priceBasis: 'minimum',
   ratesMaxAgeMinutes: 60,
   pricesMaxAgeMinutes: 30,
@@ -102,6 +125,8 @@ export class BuildStore {
   private readonly lastFetch = signal<number | null>(null);
   readonly entries = signal<Entry[]>([]);
   readonly gems = signal<GemEntry[]>([]);
+  /** Position of the open loadout. Items and gems are shared by all of them. */
+  readonly loadout = signal(0);
   readonly selectedIndex = signal<number | null>(null);
   readonly league = signal<string | null>(null);
   readonly rates = signal<Rates | null>(null);
@@ -114,6 +139,8 @@ export class BuildStore {
   readonly ready = signal(false);
   /** Width of the equipment side in percent, while an item is open. */
   readonly split = signal(DEFAULT_SETTINGS.splitPercent);
+  /** Height of the search filters in the item panel in percent. The results get the rest. */
+  readonly panelSplit = signal(DEFAULT_SETTINGS.panelSplitPercent);
   readonly priceBasis = signal(DEFAULT_SETTINGS.priceBasis);
 
   readonly selected = computed(() => {
@@ -121,16 +148,21 @@ export class BuildStore {
     return index === null ? null : (this.entries()[index] ?? null);
   });
 
-  private readonly state = computed(() =>
-    writeState({
-      entries: this.entries(),
-      gems: this.gems(),
-      league: this.league(),
-      fetchedAt: this.lastFetch(),
-    }),
+  private readonly contents = computed((): Contents => ({
+    entries: this.entries(),
+    gems: this.gems(),
+    league: this.league(),
+    fetchedAt: this.lastFetch(),
+    loadout: this.loadout(),
+  }));
+  private readonly state = computed(() => writeState(this.contents()));
+
+  readonly unsaved = computed(
+    () => this.build() !== null && changesOf(this.contents()) !== this.savedState(),
   );
 
-  readonly unsaved = computed(() => this.build() !== null && this.state() !== this.savedState());
+  /** The slots of the open loadout, with positions in `entries`. */
+  readonly slots = computed(() => this.build()?.loadouts[this.loadout()].slots ?? []);
 
   /** Null as long as the build has no prices. */
   readonly fetchedAt = computed(() =>
@@ -141,53 +173,53 @@ export class BuildStore {
     () => this.rates()?.leagues.find((l) => l.name === this.league()) ?? null,
   );
 
-  /** Prices of all copies together, in the order of the gems. They come with the rates, so they need no search. */
-  readonly gemPrices = computed(() => {
-    const prices = this.leagueRates()?.gems ?? {};
-    return this.gems().map(({ gem }) => (gem.id in prices ? prices[gem.id] * gem.count : null));
-  });
+  /** The gems of the open loadout. */
+  readonly shownGems = computed(() =>
+    (this.build()?.loadouts[this.loadout()].gems ?? []).map((use): ShownGem => {
+      const { gem, included } = this.gems()[use.gem];
+      const shown = { ...gem, count: use.count, supports: use.supports };
+      return { index: use.gem, included, gem: shown, price: this.gemPrice(shown) };
+    }),
+  );
 
   /** Nothing left to do for `includeAll`. */
   readonly allIncluded = computed(
     () =>
-      this.entries().every((e) => e.included || !isWorthPricing(e.item)) &&
-      this.gems().every((g) => g.included),
+      this.slots().every(
+        ([slot, i]) => this.entries()[i].included || !isWorthPricing(slot, this.entries()[i].item),
+      ) && this.shownGems().every((g) => g.included),
   );
 
-  readonly summary = computed(() => {
-    const included = [
-      ...this.entries().map((e) => ({
-        on: e.included,
-        count: 1,
-        price: priceOf(e, this.priceBasis()),
-      })),
-      ...this.gems().map((g, i) => ({
-        on: g.included,
-        count: g.gem.count,
-        price: this.gemPrices()[i],
-      })),
-    ].filter((e) => e.on);
-    const priced = included.filter((e) => e.price !== null);
-    const count = (all: { count: number }[]) => all.reduce((sum, e) => sum + e.count, 0);
-    return {
-      included: count(included),
-      priced: count(priced),
-      total: priced.reduce((sum, e) => sum + e.price!, 0),
-    };
-  });
+  /** What all loadouts cost together. An item or gem that several of them share is bought once. */
+  readonly summary = computed(() => this.costOf(this.entries(), this.gems()));
+
+  /** What the open loadout costs. */
+  readonly loadoutSummary = computed(() =>
+    this.costOf(
+      this.slots().map(([, index]) => this.entries()[index]),
+      this.shownGems(),
+    ),
+  );
+
+  /** All items, those of the open loadout first. */
+  private readonly searchOrder = computed(() => [
+    ...new Set([...this.slots().map(([, index]) => index), ...this.entries().keys()]),
+  ]);
 
   /** Included items that still need a search. One that found nothing is done, not unpriced. */
   readonly unpriced = computed(() =>
-    this.entries().flatMap(({ included, price }, index) =>
-      included && (price.status === 'none' || price.status === 'error') ? [index] : [],
-    ),
+    this.searchOrder().filter((index) => {
+      const { included, price } = this.entries()[index];
+      return included && (price.status === 'none' || price.status === 'error');
+    }),
   );
 
   /** Included items that were searched before. */
   readonly priced = computed(() =>
-    this.entries().flatMap(({ included, price }, index) =>
-      included && price.status === 'done' ? [index] : [],
-    ),
+    this.searchOrder().filter((index) => {
+      const { included, price } = this.entries()[index];
+      return included && price.status === 'done';
+    }),
   );
 
   constructor() {
@@ -206,6 +238,7 @@ export class BuildStore {
       this.settings = await this.api.getSettings();
       this.league.set(this.settings.league);
       this.split.set(this.settings.splitPercent);
+      this.panelSplit.set(this.settings.panelSplitPercent);
       this.priceBasis.set(this.settings.priceBasis);
       this.builds.set(await this.api.listBuilds());
       await this.restoreSession();
@@ -246,14 +279,14 @@ export class BuildStore {
   async saveBuild(): Promise<boolean> {
     const id = this.buildId();
     if (id === null) return false;
-    const state = this.state();
+    const changes = changesOf(this.contents());
     try {
-      await this.api.updateBuild(id, state);
+      await this.api.updateBuild(id, this.state());
     } catch (e) {
       this.notice.set(toAppError(e).message);
       return false;
     }
-    this.savedState.set(state);
+    this.savedState.set(changes);
     return true;
   }
 
@@ -277,11 +310,11 @@ export class BuildStore {
     const build = this.build();
     if (!build) return;
     const { level, ascendancy, className } = build;
-    const state = this.state();
+    const changes = changesOf(this.contents());
     const info = { name, level, class: ascendancy ?? className };
-    const id = await this.api.addBuild({ ...info, code: this.code, state });
+    const id = await this.api.addBuild({ ...info, code: this.code, state: this.state() });
     this.buildId.set(id);
-    this.savedState.set(state);
+    this.savedState.set(changes);
     this.builds.set(await this.api.listBuilds());
   }
 
@@ -290,6 +323,7 @@ export class BuildStore {
     this.build.set(null);
     this.entries.set([]);
     this.gems.set([]);
+    this.loadout.set(0);
     this.buildId.set(null);
     this.lastFetch.set(null);
     // A saved build may have brought its own league.
@@ -317,6 +351,11 @@ export class BuildStore {
     if (done) this.saveSettings({ splitPercent: value });
   }
 
+  setPanelSplit({ value, done }: { value: number; done: boolean }): void {
+    this.panelSplit.set(value);
+    if (done) this.saveSettings({ panelSplitPercent: value });
+  }
+
   setIncluded(index: number, included: boolean): void {
     this.update(index, (e) => ({ ...e, included }));
   }
@@ -325,17 +364,33 @@ export class BuildStore {
     this.gems.update((all) => all.map((g, i) => (i === index ? { ...g, included } : g)));
   }
 
-  /** Includes the whole build, except for flasks and charms that are not worth a search. */
-  includeAll(): void {
-    this.entries.update((all) =>
-      all.map((e) => ({ ...e, included: e.included || isWorthPricing(e.item) })),
-    );
-    this.gems.update((all) => all.map((g) => ({ ...g, included: true })));
+  /** An open item stays open if the other loadout has it too. */
+  setLoadout(loadout: number): void {
+    this.loadout.set(loadout);
+    if (!this.slots().some(([, index]) => index === this.selectedIndex())) {
+      this.selectedIndex.set(null);
+    }
   }
 
+  /** Includes the whole loadout, except for flasks and charms that are not worth a search. */
+  includeAll(): void {
+    this.setAllIncluded(true, ([slot, i]) => isWorthPricing(slot, this.entries()[i].item));
+  }
+
+  /** Excludes the whole loadout. Other loadouts keep what this one does not use. */
   excludeAll(): void {
-    this.entries.update((all) => all.map((e) => ({ ...e, included: false })));
-    this.gems.update((all) => all.map((g) => ({ ...g, included: false })));
+    this.setAllIncluded(false, () => true);
+  }
+
+  private setAllIncluded(included: boolean, affects: (slot: [string, number]) => boolean): void {
+    const items = new Set(
+      this.slots()
+        .filter(affects)
+        .map(([, index]) => index),
+    );
+    const gems = new Set(this.shownGems().map((g) => g.index));
+    this.entries.update((all) => all.map((e, i) => (items.has(i) ? { ...e, included } : e)));
+    this.gems.update((all) => all.map((g, i) => (gems.has(i) ? { ...g, included } : g)));
   }
 
   /** Shows the item's panel and includes the item. Only its checkbox excludes it again. */
@@ -360,6 +415,11 @@ export class BuildStore {
     if (searching) this.queue.push({ index, refresh: false });
     // It may still be waiting for the request limit, and its answer would be of no use.
     if (status === 'pricing') void this.api.cancelPricing();
+  }
+
+  /** Searches for the item without any demands, except for its base. The entered numbers stay. */
+  clearFilters(index: number): void {
+    this.setFilters(index, withoutDemands(this.entries()[index].filters));
   }
 
   setMod(index: number, mod: number, change: Partial<ModFilter>): void {
@@ -518,8 +578,9 @@ export class BuildStore {
   ): void {
     this.reset();
     const read = (from: string | null) => readState(build, from, initialFilters);
-    const { entries, gems, league, fetchedAt } = read(state);
+    const { entries, gems, league, fetchedAt, loadout } = read(state);
     this.code = code;
+    this.loadout.set(loadout);
     this.build.set(build);
     this.buildId.set(saved?.id ?? null);
     this.entries.set(entries);
@@ -527,7 +588,31 @@ export class BuildStore {
     this.lastFetch.set(fetchedAt);
     if (league) this.league.set(league);
     // Read and written again, so that it compares equal even if an update changed the format.
-    this.savedState.set(writeState(read(saved?.state ?? null)));
+    this.savedState.set(changesOf(read(saved?.state ?? null)));
+  }
+
+  /** Of all copies together. Gem prices come with the rates, so they need no search. */
+  private gemPrice({ id, count }: LineageGem): number | null {
+    const prices = this.leagueRates()?.gems ?? {};
+    return id in prices ? prices[id] * count : null;
+  }
+
+  private costOf(entries: Entry[], gems: GemEntry[]): Cost {
+    const included = [
+      ...entries.map((e) => ({ on: e.included, count: 1, price: priceOf(e, this.priceBasis()) })),
+      ...gems.map(({ gem, included }) => ({
+        on: included,
+        count: gem.count,
+        price: this.gemPrice(gem),
+      })),
+    ].filter((e) => e.on);
+    const priced = included.filter((e) => e.price !== null);
+    const count = (all: { count: number }[]) => all.reduce((sum, e) => sum + e.count, 0);
+    return {
+      included: count(included),
+      priced: count(priced),
+      total: priced.reduce((sum, e) => sum + e.price!, 0),
+    };
   }
 
   private keepSession(session: Session | null): Promise<void> {
@@ -566,6 +651,11 @@ export class BuildStore {
   }
 }
 
+/** What the user would lose without saving. Which loadout is open is not worth a question. */
+function changesOf(contents: Contents): string {
+  return writeState({ ...contents, loadout: 0 });
+}
+
 /** The state of an item that is no longer searched. */
 function settled(price: ItemPrice | null): PriceState {
   return price ? { status: 'done', price } : { status: 'none' };
@@ -576,6 +666,14 @@ export function priceOf(entry: Entry, basis: PriceBasis): number | null {
   const price = knownPrice(entry.price);
   if (!price) return null;
   return basis === 'median' ? price.medianDivine : (price.listings[0]?.divine ?? null);
+}
+
+/** The price as short as it fits on a tile. Null when there is none. */
+export function priceText(entry: Entry, basis: PriceBasis, rates: League | null): string | null {
+  const mirrors = mirrorsOf(entry, basis);
+  if (mirrors) return `${mirrors} mirror`;
+  const price = priceOf(entry, basis);
+  return price === null ? null : itemPrice(price, rates);
 }
 
 /** How many mirrors the item is listed for. Null when the listings behind its price ask for anything else. */
@@ -589,8 +687,32 @@ export function mirrorsOf(entry: Entry, basis: PriceBasis): number | null {
   return same ? a.amount : null;
 }
 
+function withoutDemands(filters: Filters): Filters {
+  const off = <T extends { on: boolean }>(filter: T): T => ({ ...filter, on: false });
+  return {
+    exactBase: filters.exactBase,
+    corrupted: 'any',
+    fractured: 'any',
+    desecrated: 'any',
+    sockets: off(filters.sockets),
+    quality: off(filters.quality),
+    defences: filters.defences.map(off),
+    weaponStats: filters.weaponStats.map(off),
+    pseudo: filters.pseudo.map(off),
+    mods: filters.mods.map(off),
+  };
+}
+
+/** Nothing left to do for `clearFilters`. */
+export function hasNoDemands(filters: Filters): boolean {
+  const { sockets, quality, defences, weaponStats, pseudo, mods } = filters;
+  const choices = [filters.corrupted, filters.fractured, filters.desecrated];
+  const ticks = [sockets, quality, ...defences, ...weaponStats, ...pseudo, ...mods];
+  return choices.every((c) => c === 'any') && ticks.every((t) => !t.on);
+}
+
 /** Normal and magic flasks and charms cost next to nothing. */
-function isWorthPricing({ slot, rarity }: Item): boolean {
+function isWorthPricing(slot: string, { rarity }: Item): boolean {
   return rarity === 'UNIQUE' || !/^(Flask|Charm) /.test(slot);
 }
 

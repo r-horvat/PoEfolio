@@ -15,7 +15,7 @@ const mod = (kind: ModKind) =>
 describe('ItemPanel', () => {
   async function show(change: Partial<Item>) {
     const item = {
-      slot: 'Boots',
+      key: '1/1',
       rarity: 'RARE',
       name: 'Vengeance Pace',
       base: 'Sekhema Sandals',
@@ -33,7 +33,13 @@ describe('ItemPanel', () => {
         {
           provide: Api,
           useValue: {
-            importBuild: async () => ({ items: [item], lineageGems: [] }) as unknown as Build,
+            importBuild: async () =>
+              ({
+                items: [item],
+                loadouts: [{ name: 'A', slots: [['Boots', 0]], gems: [] }],
+                activeLoadout: 0,
+                lineageGems: [],
+              }) as Partial<Build> as Build,
             saveSettings: async () => undefined,
           },
         },
@@ -203,6 +209,55 @@ describe('ItemPanel', () => {
     expect([...tiers].map((t) => t.textContent)).toEqual(['Tier 2', 'Tier 5']);
     element.querySelector<HTMLInputElement>('#pseudo0')!.click();
     expect(store.entries()[0].filters.pseudo).toEqual([{ on: false, min: 38, max: null }]);
+  });
+
+  it('unticks everything with one click, but keeps the base and the numbers', async () => {
+    const { element, store, update } = await show({
+      sockets: 2,
+      quality: 27,
+      defences: [{ kind: 'energyShield', value: 311, min: 280 }],
+      weaponStats: [{ kind: 'totalDps', value: 543, min: 489, selected: true }],
+      pseudo: [{ tradeId: 'p', text: '+42%', value: 42, min: 38, mods: [] }],
+      mods: [{ ...mod('explicit'), min: 5, max: null, selected: true }],
+    });
+    store.setFilters(0, { exactBase: true, corrupted: 'yes' });
+    update();
+    const clear = [...element.querySelectorAll('button')].find(
+      (b) => b.textContent!.trim() === 'Clear',
+    )!;
+    clear.click();
+    update();
+    expect(store.entries()[0].filters).toEqual({
+      exactBase: true,
+      corrupted: 'any',
+      fractured: 'any',
+      desecrated: 'any',
+      sockets: { on: false, min: 2, max: null },
+      quality: { on: false, min: 27 },
+      defences: [{ on: false, min: 280, max: null }],
+      weaponStats: [{ on: false, min: 489, max: null }],
+      pseudo: [{ on: false, min: 38, max: null }],
+      mods: [{ on: false, min: 5, max: null }],
+    });
+    // Another click would only throw away the price.
+    expect(clear.disabled).toBe(true);
+  });
+
+  it('shows the price like the tile does, and how many were found', async () => {
+    const { element, store, update } = await show({});
+    const priced = (divine: number, currency = 'exalted') => {
+      const listings = [{ amount: 1, currency, divine, posted: null }];
+      const price = { medianDivine: divine, listings, skipped: [], total: 38 };
+      store.entries.update(([entry]) => [{ ...entry, price: { status: 'done', price } }]);
+      update();
+      return element.querySelector('.price')!.textContent!.replace(/\s+/g, ' ').trim();
+    };
+    const league = { name: 'L', exaltedPerDivine: 300, chaosPerDivine: 20, divinePerMirror: 2600 };
+    store.rates.set({ fetchedAt: 1, leagues: [{ ...league, gems: {} }], warning: null });
+    store.league.set('L');
+    expect(priced(1 / 300)).toBe('1 ex 38 found');
+    expect(priced(4, 'divine')).toBe('4 div 38 found');
+    expect(priced(2600, 'mirror')).toBe('1 mirror 38 found');
   });
 
   it('names the active base filters in the closed section', async () => {

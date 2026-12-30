@@ -20,9 +20,32 @@ pub struct Build {
     pub class_name: String,
     pub ascendancy: Option<String>,
     pub level: u32,
+    /// Everything that has to be bought, once for all loadouts together.
     pub items: Vec<Item>,
+    /// At least one.
+    pub loadouts: Vec<Loadout>,
+    pub active_loadout: usize,
     pub unequipped: usize,
     pub lineage_gems: Vec<LineageGem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Loadout {
+    pub name: String,
+    /// Slot names with positions in the build's items.
+    pub slots: Vec<(String, usize)>,
+    pub gems: Vec<GemUse>,
+}
+
+/// A lineage gem in one loadout.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct GemUse {
+    /// Position in the build's lineage gems.
+    pub gem: usize,
+    /// How often the loadout uses it.
+    pub count: u32,
+    /// The skill it is linked to, in the active skill set if it is used there.
+    pub supports: Option<Skill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -31,16 +54,15 @@ pub struct LineageGem {
     pub id: String,
     #[serde(flatten)]
     pub gem: Gem,
-    /// The skill it is linked to in the build, in the active skill set if it is used there.
-    pub supports: Option<Skill>,
-    /// How often it is used in all skill sets together. Every copy has to be bought.
+    /// The most copies that any loadout needs. Going from one loadout to the next, the gems are kept.
     pub count: u32,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
-    pub slot: String,
+    /// Tells it apart from the other items of the same code.
+    pub key: String,
     pub rarity: String,
     pub name: String,
     pub base: Option<String>,
@@ -217,45 +239,68 @@ pub fn slightly_below(value: f64, decimals: i32) -> f64 {
 }
 
 pub fn prepare(build: PobBuild, data: &GameData) -> Build {
+    let mut lineage_gems = Vec::new();
+    let loadouts = build
+        .loadouts
+        .into_iter()
+        .map(|loadout| Loadout {
+            gems: gem_uses(&loadout.gem_groups, &mut lineage_gems, data),
+            name: loadout.name,
+            slots: loadout.slots,
+        })
+        .collect();
     Build {
         class_name: build.class_name,
         ascendancy: build.ascendancy,
         level: build.level,
         unequipped: build.unequipped,
-        lineage_gems: lineage_gems(&build.gem_groups, data),
+        loadouts,
+        active_loadout: build.active_loadout,
+        lineage_gems,
         items: build
-            .equipped
+            .items
             .into_iter()
-            .map(|(slot, item)| prepare_item(slot, item, data))
+            .map(|(key, item)| prepare_item(key, item, data))
             .collect(),
     }
 }
 
-fn lineage_gems(groups: &[Vec<String>], data: &GameData) -> Vec<LineageGem> {
-    let mut found: Vec<LineageGem> = Vec::new();
+/// The lineage gems of one loadout. Those that no earlier loadout used are added to `known`.
+fn gem_uses(groups: &[Vec<String>], known: &mut Vec<LineageGem>, data: &GameData) -> Vec<GemUse> {
+    let mut uses: Vec<GemUse> = Vec::new();
     for group in groups {
         for id in group {
             let Some(gem) = data.lineage_gem(id) else { continue };
-            let at = found.iter().position(|g| g.id == *id).unwrap_or_else(|| {
-                found.push(LineageGem {
+            let gem = known.iter().position(|g| g.id == *id).unwrap_or_else(|| {
+                known.push(LineageGem {
                     id: id.clone(),
                     gem: gem.clone(),
-                    supports: None,
                     count: 0,
                 });
-                found.len() - 1
+                known.len() - 1
             });
-            found[at].count += 1;
-            if found[at].supports.is_none() {
+            let at = uses.iter().position(|u| u.gem == gem).unwrap_or_else(|| {
+                uses.push(GemUse {
+                    gem,
+                    count: 0,
+                    supports: None,
+                });
+                uses.len() - 1
+            });
+            uses[at].count += 1;
+            if uses[at].supports.is_none() {
                 // A group starts with its skill gem.
-                found[at].supports = group.iter().find_map(|id| data.skill(id)).cloned();
+                uses[at].supports = group.iter().find_map(|id| data.skill(id)).cloned();
             }
         }
     }
-    found
+    for used in &uses {
+        known[used.gem].count = known[used.gem].count.max(used.count);
+    }
+    uses
 }
 
-fn prepare_item(slot: String, item: PobItem, data: &GameData) -> Item {
+fn prepare_item(key: String, item: PobItem, data: &GameData) -> Item {
     let base = item
         .base
         .clone()
@@ -311,7 +356,7 @@ fn prepare_item(slot: String, item: PobItem, data: &GameData) -> Item {
         defences,
         weapon_stats,
         pseudo,
-        slot,
+        key,
         rarity: item.rarity,
         name: item.name,
         base,
@@ -928,7 +973,7 @@ mod tests {
         );
         let build = pob::parse_xml(&xml).unwrap();
         build_mods(
-            &build.equipped[0].1.lines,
+            &build.items[0].1.lines,
             ItemContext {
                 category: Some(category),
                 rarity,
@@ -1362,15 +1407,47 @@ Gold Ring</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Item
     </Skill>
   </SkillSet>
 </Skills></PathOfBuilding2>"#;
-        let gems = prepare(pob::parse_xml(xml).unwrap(), &DATA).lineage_gems;
+        let build = prepare(pob::parse_xml(xml).unwrap(), &DATA);
+        let gems = &build.lineage_gems;
         let found: Vec<_> = gems.iter().map(|g| (g.gem.name.as_str(), g.count)).collect();
         assert_eq!(found, [("Dominus' Grasp", 1), ("Vorana's Siege", 2)]);
         assert!(gems[1].gem.icon.ends_with("/Lineage/VoranasSiege.png"));
-        assert_eq!(gems[0].supports, None);
+        let [loadout] = &build.loadouts[..] else {
+            panic!("one loadout")
+        };
+        let uses = &loadout.gems;
+        assert_eq!((uses[0].count, &uses[0].supports, uses[1].count), (1, &None, 2));
         // Not Whirling Blades, which is from a skill set that is not active.
-        let skill = gems[1].supports.as_ref().unwrap();
+        let skill = uses[1].supports.as_ref().unwrap();
         assert_eq!(skill.name, "Herald of Ash");
         assert!(skill.icon.as_ref().unwrap().ends_with("/HeraldOfAshSkill.png"));
+    }
+
+    #[test]
+    fn needs_as_many_lineage_gems_as_the_most_demanding_loadout() {
+        let siege = r#"<Gem gemId="Metadata/Items/Gem/SupportGemVoranasSiege"/>"#;
+        let mercy = r#"<Gem gemId="Metadata/Items/Gem/SupportGemPietysMercy"/>"#;
+        let ash = r#"<Gem gemId="Metadata/Items/Gems/SkillGemHeraldOfAsh"/>"#;
+        let xml = format!(
+            r#"<PathOfBuilding2><Build/><Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Gold Ring</Item><ItemSet id="1" title="A"><Slot name="Ring 1" itemId="1"/></ItemSet><ItemSet id="2" title="B"/></Items>
+<Tree><Spec title="A"/><Spec title="B"/></Tree><Skills activeSkillSet="1">
+<SkillSet id="1" title="A"><Skill>{siege}</Skill><Skill>{siege}{mercy}</Skill></SkillSet>
+<SkillSet id="2" title="B"><Skill>{ash}{siege}</Skill></SkillSet></Skills></PathOfBuilding2>"#
+        );
+        let build = prepare(pob::parse_xml(&xml).unwrap(), &DATA);
+        let counts: Vec<_> = build.lineage_gems.iter().map(|g| g.count).collect();
+        assert_eq!(counts, [2, 1]);
+        let uses = |at: usize| -> Vec<_> {
+            let skill = |u: &GemUse| u.supports.as_ref().map(|s| s.name.clone());
+            build.loadouts[at]
+                .gems
+                .iter()
+                .map(|u| (u.gem, u.count, skill(u)))
+                .collect()
+        };
+        assert_eq!(uses(0), [(0, 2, None), (1, 1, None)]);
+        assert_eq!(uses(1), [(0, 1, Some("Herald of Ash".to_owned()))]);
     }
 
     #[test]
@@ -1468,15 +1545,19 @@ Corrupted",
                 build.class_name,
                 build.items.len()
             );
-            for gem in &build.lineage_gems {
-                let skill = gem.supports.as_ref().map(|s| &s.name);
-                println!("  gem: {} x{} supports {skill:?}", gem.gem.name, gem.count);
+            for loadout in &build.loadouts {
+                println!("  loadout: {}, {} items", loadout.name, loadout.slots.len());
+                for used in &loadout.gems {
+                    let skill = used.supports.as_ref().map(|s| &s.name);
+                    let name = &build.lineage_gems[used.gem].gem.name;
+                    println!("    gem: {name} x{} supports {skill:?}", used.count);
+                }
             }
             for item in &build.items {
                 let icon = if item.icon.is_some() { "" } else { " [no icon]" };
                 println!(
                     "  {} | {} | {:?} | {:?}{icon}",
-                    item.slot, item.name, item.base, item.trade_category
+                    item.key, item.name, item.base, item.trade_category
                 );
                 for rune in item.runes.iter().flatten().filter(|r| r.icon.is_none()) {
                     println!("      no icon: {}", rune.name);

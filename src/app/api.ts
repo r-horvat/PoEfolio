@@ -108,7 +108,8 @@ export interface Socketable {
 }
 
 export interface Item {
-  slot: string;
+  /** Tells it apart from the other items of the same code. */
+  key: string;
   rarity: Rarity;
   name: string;
   base: string | null;
@@ -156,17 +157,38 @@ export interface LineageGem {
   text: string;
   lines: string[];
   flavour: string | null;
-  /** The skill it is linked to in the build, in the active skill set if it is used there. */
-  supports: Skill | null;
-  /** How often it is used in all skill sets together. */
+  /** How many copies have to be bought: the most that any loadout needs. */
   count: number;
+}
+
+/** A lineage gem in one loadout. */
+export interface GemUse {
+  /** Position in the build's lineage gems. */
+  gem: number;
+  /** How often the loadout uses it. */
+  count: number;
+  /** The skill it is linked to. */
+  supports: Skill | null;
+}
+
+/** One of the setups of a build that can be switched between. They share their items and gems. */
+export interface Loadout {
+  name: string;
+  /** Slot names with positions in the build's items. */
+  slots: [string, number][];
+  gems: GemUse[];
 }
 
 export interface Build {
   className: string;
   ascendancy: string | null;
   level: number;
+  /** Everything that has to be bought, once for all loadouts together. */
   items: Item[];
+  /** At least one. */
+  loadouts: Loadout[];
+  /** The one that was open in Path of Building. */
+  activeLoadout: number;
   unequipped: number;
   lineageGems: LineageGem[];
 }
@@ -263,6 +285,8 @@ export interface Settings {
   lastCode: string | null;
   /** Width of the equipment side in percent. */
   splitPercent: number;
+  /** Height of the search filters in the item panel in percent. */
+  panelSplitPercent: number;
   priceBasis: PriceBasis;
   ratesMaxAgeMinutes: number;
   pricesMaxAgeMinutes: number;

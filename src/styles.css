@@ -79,6 +79,60 @@ select {
   padding: 4px 6px;
 }
 
+/* The system's own lists cannot be told where to open. */
+select,
+::picker(select) {
+  appearance: base-select;
+}
+
+select {
+  align-items: center;
+  cursor: pointer;
+}
+
+select:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+::picker(select) {
+  margin: 4px 0;
+  padding: 4px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.5);
+}
+
+select.upward::picker(select) {
+  position-area: block-start span-inline-start;
+  position-try: none;
+}
+
+option {
+  min-height: 0;
+  padding: 5px 8px;
+  border-radius: 3px;
+}
+
+option:hover,
+option:focus-visible {
+  background: var(--line);
+}
+
+option:checked {
+  color: var(--accent);
+}
+
+option::checkmark {
+  display: none;
+}
+
 input[type='checkbox'] {
   width: 16px;
   height: 16px;

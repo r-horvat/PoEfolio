@@ -9,8 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Api } from './api';
-import { BuildStore, Entry, mirrorsOf, priceOf } from './build-store';
-import { itemPrice } from './format';
+import { BuildStore, Entry, priceOf, priceText } from './build-store';
 import { Hovered } from './hovered';
 import { Sockets } from './sockets';
 
@@ -91,7 +90,6 @@ export class ItemTile implements OnDestroy {
     );
   });
   protected readonly badge = computed(() => {
-    const value = priceOf(this.entry(), this.store.priceBasis());
     switch (this.entry().price.status) {
       case 'none':
         return null;
@@ -101,11 +99,10 @@ export class ItemTile implements OnDestroy {
         return 'searching';
       case 'error':
         return 'failed';
-      case 'done': {
-        const mirrors = mirrorsOf(this.entry(), this.store.priceBasis());
-        if (mirrors) return `${mirrors} mirror`;
-        return value === null ? 'no price' : itemPrice(value, this.store.leagueRates());
-      }
+      case 'done':
+        return (
+          priceText(this.entry(), this.store.priceBasis(), this.store.leagueRates()) ?? 'no price'
+        );
     }
   });
 
