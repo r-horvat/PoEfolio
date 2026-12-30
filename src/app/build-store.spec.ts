@@ -25,6 +25,7 @@ const item = (change: Partial<Item> = {}): Item => ({
   itemLevel: 80,
   quality: null,
   sockets: 0,
+  jewelSockets: 0,
   runes: [],
   corrupted: false,
   twiceCorrupted: false,

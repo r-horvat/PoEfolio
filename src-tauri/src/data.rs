@@ -92,11 +92,27 @@ pub struct GameData {
     skills: HashMap<String, Skill>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize)]
 pub struct SocketableEntry {
+    name: String,
     pub icon: String,
-    /// What it does, for all kinds of items it fits into.
-    pub lines: Vec<String>,
+    #[serde(flatten)]
+    pub details: SocketableDetails,
+}
+
+/// What the tooltip of something that fits into sockets shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocketableDetails {
+    /// Such as "Rune" or "Soul Core".
+    pub kind: String,
+    pub stack_size: Option<u32>,
+    pub level: Option<u32>,
+    /// How many can be used at once, e.g. "1" or "1 Ancient Augment".
+    pub limit: Option<String>,
+    pub text: String,
+    /// What it does, by the kind of item it is in, e.g. "Helmets".
+    pub effects: Vec<(String, Vec<String>)>,
 }
 
 /// A support gem that is rare enough to matter for the cost of a build.
@@ -156,7 +172,7 @@ impl GameData {
             serde_json::from_str(include_str!("../data/trade-stats.json")).expect("bundled trade-stats.json is valid");
         let items: Vec<ItemEntry> =
             serde_json::from_str(include_str!("../data/items.json")).expect("bundled items.json is valid");
-        let socketables: Vec<(String, String, Vec<String>)> =
+        let socketables: Vec<SocketableEntry> =
             serde_json::from_str(include_str!("../data/socketables.json")).expect("bundled socketables.json is valid");
         let gems: Vec<GemEntry> = serde_json::from_str(include_str!("../data/lineage-gems.json"))
             .expect("bundled lineage-gems.json is valid");
@@ -198,7 +214,7 @@ impl GameData {
             flavours,
             socketables: socketables
                 .into_iter()
-                .map(|(name, icon, lines)| (name.to_lowercase(), SocketableEntry { icon, lines }))
+                .map(|entry| (entry.name.to_lowercase(), entry))
                 .collect(),
             lineage_gems: gems.into_iter().map(|entry| (entry.id, entry.gem)).collect(),
             skills: skills

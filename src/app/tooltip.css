@@ -42,3 +42,6 @@
 .rarity-gem {
   --rarity: #1aa29b;
 }
+.rarity-socketable {
+  --rarity: #aa9e82;
+}

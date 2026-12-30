@@ -1,5 +1,6 @@
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
-import { Api, Socketable } from './api';
+import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
+import { Api } from './api';
+import { Shown } from './hovered';
 
 /** The sockets of an item with what is in them, drawn over its icon in the same places as in the game. */
 @Component({
@@ -13,8 +14,10 @@ import { Api, Socketable } from './api';
         [class.filled]="socket.content"
         [style.grid-column]="socket.column"
         [style.grid-row]="socket.row"
+        (mouseenter)="socket.content && entered.emit(socket.content)"
+        (mouseleave)="socket.content && left.emit()"
       >
-        @if (socket.content?.icon; as icon) {
+        @if (socket.icon; as icon) {
           @if (!failed().has(icon)) {
             <img [src]="api.iconUrl(icon)" alt="" draggable="false" (error)="fail(icon)" />
           }
@@ -29,7 +32,7 @@ import { Api, Socketable } from './api';
       container-type: size;
       display: grid;
       place-content: center;
-      /* Clicks and the tooltip belong to the item. */
+      /* Clicks belong to the item, and so does the tooltip next to the filled sockets. */
       pointer-events: none;
     }
     .socket {
@@ -50,6 +53,7 @@ import { Api, Socketable } from './api';
       overflow: hidden;
     }
     .filled {
+      pointer-events: auto;
       background:
         radial-gradient(circle, #6f7f8a, #26323a 75%) content-box,
         linear-gradient(150deg, #8a7763, #4a3c31 45%, #2a211b) border-box;
@@ -72,12 +76,19 @@ import { Api, Socketable } from './api';
 export class Sockets {
   protected readonly api = inject(Api);
   /** Null for empty ones. */
-  readonly sockets = input.required<(Socketable | null)[]>();
+  readonly sockets = input.required<(Shown | null)[]>();
   /** For items that are one inventory cell wide. */
   readonly thin = input(false);
+  /** The mouse is over a filled socket. */
+  readonly entered = output<Shown>();
+  readonly left = output<void>();
 
   protected readonly placed = computed(() =>
-    this.sockets().map((content, i) => ({ content, ...this.place(i) })),
+    this.sockets().map((content, i) => ({
+      content,
+      icon: (content?.item ?? content?.socketable)?.icon,
+      ...this.place(i),
+    })),
   );
   protected readonly rows = computed(() => Math.max(...this.placed().map((s) => s.row)));
   protected readonly failed = linkedSignal({

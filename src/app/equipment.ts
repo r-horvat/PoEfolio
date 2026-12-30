@@ -226,7 +226,8 @@ export class Equipment {
       ...WEAPON_SETS.flatMap((s) => s.slots),
     ]);
     const rest = [...this.bySlot()].filter(([slot]) => !placed.has(slot));
-    const isJewel = (slot: string) => slot.startsWith('Jewel');
+    // In the passive tree ("Jewel 123"), or in another item ("Gloves Jewel Socket 1").
+    const isJewel = (slot: string) => slot.includes('Jewel');
     const isCoin = (slot: string) => slot.startsWith("Prospero's Coin");
     const items = (title: string, belongs: (slot: string) => boolean) => ({
       title,

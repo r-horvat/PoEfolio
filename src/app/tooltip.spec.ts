@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Api, Item, TooltipLine } from './api';
 import { LinkedGem } from './build-store';
-import { Hovered } from './hovered';
+import { Hovered, Shown } from './hovered';
 import { Tooltip } from './tooltip';
 
 const line = (change: Partial<TooltipLine>): TooltipLine => ({
@@ -68,7 +68,7 @@ const SIEGE: LinkedGem = {
 };
 
 describe('Tooltip', () => {
-  async function show(shown: { item: Item } | { gem: LinkedGem }) {
+  async function show(shown: Shown) {
     TestBed.configureTestingModule({
       providers: [{ provide: Api, useValue: { iconUrl: (icon: string) => icon } }],
     });
@@ -133,6 +133,41 @@ describe('Tooltip', () => {
     ]);
     const icons = [...element.querySelectorAll('img')].map((i) => i.getAttribute('src'));
     expect(icons).toEqual(['herald.png', 'siege.png']);
+  });
+
+  it('shows what a rune does in every kind of item', async () => {
+    const socketable = {
+      name: 'Bat Idol',
+      icon: 'bat.png',
+      details: {
+        kind: 'Idol',
+        stackSize: 10,
+        level: 50,
+        limit: '1',
+        text: 'Place into a socket.',
+        effects: [
+          ['Boots', ['Drop Blood Ground', 'while moving']],
+          ['Sceptres', ['Minions Leech Life']],
+        ] as [string, string[]][],
+      },
+    };
+    const { texts } = await show({ socketable });
+    expect(texts('header')).toEqual(['Bat Idol']);
+    expect(texts('p')).toEqual([
+      'Stack Size: 1/10',
+      'Idol',
+      'Limited to: 1',
+      'Requires: Level 50',
+      'Boots: Drop Blood Ground',
+      'while moving',
+      'Sceptres: Minions Leech Life',
+      'Place into a socket.',
+    ]);
+  });
+
+  it('shows at least the name of a rune that is not known yet', async () => {
+    const { texts } = await show({ socketable: { name: 'New Rune', icon: null, details: null } });
+    expect([texts('header'), texts('p, hr, img')]).toEqual([['New Rune'], []]);
   });
 
   it('closes only for the tile it belongs to', async () => {

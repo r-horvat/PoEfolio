@@ -75,8 +75,11 @@ pub struct PobItem {
     pub quality: Option<u32>,
     /// Other lines of the header worth showing, such as "Limited to" and "1".
     pub facts: Vec<(String, String)>,
+    /// Sockets for runes and the like.
     pub sockets: u32,
-    /// What is in the sockets, in their order. `None` is an empty one.
+    /// What is in them is an item of its own, in a slot such as "Gloves Jewel Socket 1".
+    pub jewel_sockets: u32,
+    /// What is in the sockets for runes, in their order. `None` is an empty one.
     pub runes: Vec<Option<String>>,
     /// Internal IDs of its prefixes and suffixes, e.g. "FireResist8". Some items have none.
     pub affixes: Vec<String>,
@@ -477,7 +480,11 @@ fn parse_item(id: u32, text: &str) -> Option<PobItem> {
                 }
             }
             "Quality" => item.quality = value.trim_start_matches('+').trim_end_matches('%').parse().ok(),
-            "Sockets" => item.sockets = value.chars().filter(|c| c.is_ascii_alphabetic()).count() as u32,
+            // Each kind has a line of its own.
+            "Sockets" => {
+                item.sockets += value.matches('S').count() as u32;
+                item.jewel_sockets += value.matches('J').count() as u32;
+            }
             "Prefix" | "Suffix" if value != "None" => item.affixes.push(split_tags(value).1),
             "Rune" => item.runes.push((value != "None").then(|| value.to_owned())),
             "Armour" | "Evasion" | "Evasion Rating" | "Energy Shield" | "Ward" | "Runic Ward" => {
@@ -760,6 +767,16 @@ Implicits: 0
             ),
             (Some("Metadata/Items/A1"), Some(25), 1, true)
         );
+    }
+
+    #[test]
+    fn tells_jewel_sockets_from_rune_sockets() {
+        let item = parse_item(
+            1,
+            "Rarity: RARE\nX\nY\nSockets: S S\nRune: A\nSockets: J\nImplicits: 0\none",
+        )
+        .unwrap();
+        assert_eq!((item.sockets, item.jewel_sockets, item.runes.len()), (2, 1, 1));
     }
 
     #[test]

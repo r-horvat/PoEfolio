@@ -2,14 +2,15 @@ import { Component, ElementRef, afterRenderEffect, inject } from '@angular/core'
 import { GemTooltip } from './gem-tooltip';
 import { Hovered } from './hovered';
 import { ItemTooltip } from './item-tooltip';
+import { SocketableTooltip } from './socketable-tooltip';
 
 /** Pixels between the tooltip and its tile, and the edge of the window. */
 const GAP = 8;
 
-/** Shows the hovered item or gem like the game does. There is one for the whole window. */
+/** Shows the hovered item, gem or rune like the game does. There is one for the whole window. */
 @Component({
   selector: 'app-tooltip',
-  imports: [GemTooltip, ItemTooltip],
+  imports: [GemTooltip, ItemTooltip, SocketableTooltip],
   host: { 'aria-hidden': 'true' },
   template: `
     @if (hovered.current(); as current) {
@@ -19,6 +20,10 @@ const GAP = 8;
         </div>
       } @else if (current.gem; as gem) {
         <div class="tooltip rarity-gem"><app-gem-tooltip [gem]="gem" /></div>
+      } @else if (current.socketable; as socketable) {
+        <div class="tooltip rarity-socketable">
+          <app-socketable-tooltip [socketable]="socketable" />
+        </div>
       }
     }
   `,

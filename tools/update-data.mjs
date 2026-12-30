@@ -449,17 +449,45 @@ function buildUniqueMods(files) {
   return [...uniques].filter(([, lines]) => lines.length).sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** Name, icon and effects of everything that fits into sockets: runes, soul cores, idols and so on. */
+/** Many common runes come without a description, so this follows the wording of the others. */
+function describeSocketable(categories) {
+  const kinds = categories.flatMap((c) => c.split(' or ')).filter((c) => c !== 'Armour');
+  const places = kinds.map((kind) =>
+    /^(Boots|Gloves)$/.test(kind) ? `a pair of ${kind}` : `a ${kind}`,
+  );
+  if (categories.includes('Armour')) places.push('Armour');
+  const last = places.pop();
+  const list = places.length ? `${places.join(', ')} or ${last}` : last;
+  const where = categories.includes('All') ? 'any Equipment' : list;
+  return `Place into an empty Augment Socket in ${where} to apply its effect to that item.`;
+}
+
+/** Everything that fits into sockets, with what its tooltip shows: runes, soul cores, idols and so on. */
 const buildSocketables = (bases, augments) =>
   Object.entries(bases)
     .filter(([, b]) => b.item_class === 'SoulCore' && b.release_state === 'released' && iconOf(b))
     .map(([id, b]) => {
-      const lines = Object.values(augments[id]?.categories ?? {})
-        .flatMap((c) => c.stat_text ?? [])
-        .flatMap((text) => withoutLinks(text).split('\n').map(normalize));
-      return [b.name, iconOf(b).icon, [...new Set(lines)]];
+      const { categories = {}, type_name, required_level, limit } = augments[id] ?? {};
+      const text = (raw) => normalize(withoutLinks(raw));
+      const { stack_size, description } = b.properties ?? {};
+      return {
+        name: b.name,
+        icon: iconOf(b).icon,
+        kind: text(type_name ?? ''),
+        ...(stack_size && { stackSize: stack_size }),
+        ...(required_level && { level: required_level }),
+        ...(limit && { limit: text(limit) }),
+        text: text(description ?? '') || describeSocketable(Object.keys(categories)),
+        // What it does depends on the item it is in.
+        effects: Object.values(categories)
+          .filter((c) => c.stat_text?.length)
+          .map((c) => [
+            text([c.target].flat().join(', ')),
+            c.stat_text.flatMap((lines) => lines.split('\n').map(text)),
+          ]),
+      };
     })
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
 /** The rare support gems that are worth pricing, with everything their tooltip shows. */
 function buildLineageGems({ gems, bases, skills, gemTags, flavours, gemList }) {

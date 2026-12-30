@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::{
-    data::{GameData, Gem, ItemContext, Skill, StatMatch},
+    data::{GameData, Gem, ItemContext, Skill, SocketableDetails, StatMatch},
     pob::{Defence, ModLine, PobBuild, PobItem},
     tiers::{self, ItemAffixes, Tier},
     tooltip::Tooltip,
@@ -73,7 +73,9 @@ pub struct Item {
     pub size: Option<[u8; 2]>,
     pub item_level: Option<u32>,
     pub quality: Option<u32>,
+    /// Sockets for runes and the like.
     pub sockets: u32,
+    pub jewel_sockets: u32,
     /// One entry per socket, `None` for empty ones.
     pub runes: Vec<Option<Socketable>>,
     pub corrupted: bool,
@@ -97,6 +99,8 @@ pub struct Item {
 pub struct Socketable {
     pub name: String,
     pub icon: Option<String>,
+    /// Unknown for those that are newer than the bundled data.
+    pub details: Option<SocketableDetails>,
 }
 
 /// A defence of the whole item, for searching by the total instead of by the mods behind it.
@@ -364,6 +368,7 @@ fn prepare_item(key: String, item: PobItem, data: &GameData) -> Item {
         item_level: item.item_level,
         quality: item.quality,
         sockets: item.sockets,
+        jewel_sockets: item.jewel_sockets,
         runes: socketables(item.runes, item.sockets, data),
         corrupted: item.corrupted,
         twice_corrupted: item.twice_corrupted,
@@ -381,9 +386,13 @@ fn socketables(runes: Vec<Option<String>>, sockets: u32, data: &GameData) -> Vec
     runes
         .into_iter()
         .map(|rune| {
-            rune.map(|name| Socketable {
-                icon: data.socketable(&name).map(|s| s.icon.clone()),
-                name,
+            rune.map(|name| {
+                let known = data.socketable(&name);
+                Socketable {
+                    icon: known.map(|s| s.icon.clone()),
+                    details: known.map(|s| s.details.clone()),
+                    name,
+                }
             })
         })
         .chain(std::iter::repeat_n(None, empty))
@@ -1457,6 +1466,29 @@ Gold Ring</Item><ItemSet id="1" title="A"><Slot name="Ring 1" itemId="1"/></Item
         assert!(icon(0).unwrap().ends_with("/AzmeriSocketableOx.png"));
         assert_eq!(found[2].as_ref().unwrap().name, "New Rune");
         assert_eq!((found.len(), &found[1], icon(2), &found[3]), (4, &None, None, &None));
+        assert_eq!(found[2].as_ref().unwrap().details, None);
+
+        let details = |name: &str| &DATA.socketable(name).unwrap().details;
+        let idol = details("Primate Idol");
+        assert_eq!((idol.kind.as_str(), idol.stack_size), ("Idol", Some(10)));
+        let effect = |on: &str, line: &str| (on.to_owned(), vec![line.to_owned()]);
+        assert_eq!(
+            idol.effects,
+            [
+                effect("Helmets", "Minions have 15% increased maximum Life"),
+                effect("Sceptres", "Allies in your Presence deal 40% increased Damage"),
+            ]
+        );
+        assert!(
+            idol.text
+                .starts_with("Place into an empty Augment Socket in a Helmet or Sceptre to")
+        );
+        // The game data has no description for this one.
+        assert_eq!(
+            details("Soul Core of Tacati").text,
+            "Place into an empty Augment Socket in a Martial Weapon or Armour to apply its effect to that item."
+        );
+        assert_eq!(details("Cadigan's Epiphany").limit.as_deref(), Some("1"));
     }
 
     #[test]

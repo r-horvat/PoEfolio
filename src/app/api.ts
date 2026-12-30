@@ -105,6 +105,20 @@ export interface Tooltip {
 export interface Socketable {
   name: string;
   icon: string | null;
+  /** Unknown for those that are newer than the bundled data. */
+  details: SocketableDetails | null;
+}
+
+export interface SocketableDetails {
+  /** Such as "Rune" or "Soul Core". */
+  kind: string;
+  stackSize: number | null;
+  level: number | null;
+  /** How many can be used at once, e.g. "1" or "1 Ancient Augment". */
+  limit: string | null;
+  text: string;
+  /** What it does, by the kind of item it is in, e.g. "Helmets". */
+  effects: [string, string[]][];
 }
 
 export interface Item {
@@ -120,7 +134,10 @@ export interface Item {
   size: [number, number] | null;
   itemLevel: number | null;
   quality: number | null;
+  /** Sockets for runes and the like. */
   sockets: number;
+  /** What is in them is an item of its own, in a slot such as "Gloves Jewel Socket 1". */
+  jewelSockets: number;
   /** One entry per socket, null for empty ones. */
   runes: (Socketable | null)[];
   corrupted: boolean;

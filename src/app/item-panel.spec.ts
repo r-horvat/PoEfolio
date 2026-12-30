@@ -22,6 +22,7 @@ describe('ItemPanel', () => {
       category: 'Boots',
       tradeCategory: 'armour.boots',
       sockets: 1,
+      jewelSockets: 0,
       defences: [],
       weaponStats: [],
       pseudo: [],

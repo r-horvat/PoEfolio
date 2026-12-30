@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { Api } from './api';
 import { BuildStore, Entry, priceOf, priceText } from './build-store';
-import { Hovered } from './hovered';
+import { Hovered, Shown } from './hovered';
 import { Sockets } from './sockets';
 
 /** Pixels per inventory cell. Icons come in different resolutions, so their own size says nothing. */
@@ -45,8 +45,15 @@ export const CELL = 47;
       } @else {
         <span class="placeholder">{{ placeholder() }}</span>
       }
-      @if (entry().item.runes.length) {
-        <app-sockets [sockets]="entry().item.runes" [thin]="entry().item.size?.[0] === 1" />
+      @if (sockets().length) {
+        <app-sockets
+          [sockets]="sockets()"
+          [thin]="entry().item.size?.[0] === 1"
+          (entered)="
+            hovered.current.set({ tile, item: $event.item, socketable: $event.socketable })
+          "
+          (left)="hover(tile)"
+        />
       }
       @if (badge(); as text) {
         <span class="badge" [class.no-price]="noPrice()">{{ text }}</span>
@@ -76,6 +83,17 @@ export class ItemTile implements OnDestroy {
   protected readonly iconSize = computed(() => {
     const { size } = this.entry().item;
     return size && { width: size[0] * CELL, height: size[1] * CELL };
+  });
+  /** Runes first, then the jewels. Those are items of their own, so each loadout can have others. */
+  protected readonly sockets = computed((): (Shown | null)[] => {
+    const { runes, jewelSockets } = this.entry().item;
+    const slots = this.store.slots();
+    const slot = slots.find(([, index]) => index === this.index())?.[0];
+    const jewels = Array.from({ length: jewelSockets }, (_, i) => {
+      const jewel = slots.find(([name]) => name === `${slot} Jewel Socket ${i + 1}`);
+      return jewel ? { item: this.store.entries()[jewel[1]].item } : null;
+    });
+    return [...runes.map((socketable) => socketable && { socketable }), ...jewels];
   });
   protected readonly placeholder = computed(() => {
     const { name, base } = this.entry().item;

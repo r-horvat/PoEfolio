@@ -176,7 +176,10 @@ fn source_icon(
             let key = text.key();
             runes
                 .into_iter()
-                .find(|rune| rune.lines.iter().any(|l| RolledText::new(l, &[]).key() == key))
+                .find(|rune| {
+                    let mut lines = rune.details.effects.iter().flat_map(|(_, lines)| lines);
+                    lines.any(|l| RolledText::new(l, &[]).key() == key)
+                })
                 .map(|rune| rune.icon.clone())
         }
         ModKind::Corruption => currency("CurrencyVaal"),

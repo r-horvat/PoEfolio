@@ -9,6 +9,7 @@ const item = (change: Partial<Item>) =>
     rarity: 'RARE',
     icon: null,
     sockets: 0,
+    jewelSockets: 0,
     runes: [],
     mods: [],
     defences: [],
@@ -156,7 +157,11 @@ describe('ItemTile', () => {
   });
 
   it('shows what is in the sockets', async () => {
-    const runes = [{ name: 'Rune', icon: 'rune' }, null, { name: 'New Rune', icon: null }];
+    const runes = [
+      { name: 'Rune', icon: 'rune', details: null },
+      null,
+      { name: 'New Rune', icon: null, details: null },
+    ];
     build = [item({ name: 'A', runes })];
     const { fixture, find } = await show();
     const sockets = () =>
